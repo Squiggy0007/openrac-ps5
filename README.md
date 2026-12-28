@@ -7,6 +7,14 @@ OpenRAC's own code is used as it is, with [a few lines](patches/openrac.patch) f
 
 Put the `.iso` images of your own discs in `/data/openrac/iso`, open the app and choose Setup.
 
+Playable: Ratchet & Clank, Going Commando, Up Your Arsenal, and early ports of Deadlocked and Size Matters (US discs). Secret Agent Clank can be set up already, for when OpenRAC can play it.
+Size Matters is locked, as in OpenRAC: press Triangle five times quickly in the launcher.
+
+## Updates
+
+The launcher looks for a newer version when it starts and installs it from Settings, Updates. *Stable* gets the builds that were played and found good, *Latest* every build.
+Each finished build of `main` becomes a release (`.github/publish.sh`); the workflow *Stable* makes one of them the stable one. The first version is installed by hand, from the releases.
+
 **No game files are included or downloaded.** You need your own discs.
 
 **Early test builds.** Not affiliated with OpenRAC, Sony Interactive Entertainment or Insomniac Games.
