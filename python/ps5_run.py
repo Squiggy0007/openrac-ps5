@@ -70,6 +70,42 @@ def patch_files():
 
     files._link = _link
 
+    # The disc's data copied as disc_files does, into one piece of memory used again, and timed.
+    import time
+    from openrac_common import disc_files
+    memory = memoryview(bytearray(disc_files.COPY_BLOCK))
+    spent = {"read": 0.0, "write": 0.0, "files": 0.0, "bytes": 0, "count": 0, "said": 0}
+
+    def copy_range(src, offset, size, dest):
+        clock = time.monotonic
+        t = clock()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        src.seek(offset)
+        left = size
+        out = open(dest, "wb", buffering=0)
+        spent["files"] += clock() - t
+        with out:
+            while left:
+                t = clock()
+                n = src.readinto(memory[:min(left, len(memory))])
+                if not n:
+                    raise ValueError(f"{dest.name} runs past the end of the image")
+                now = clock()
+                spent["read"] += now - t
+                part = memory[:n]
+                while part:
+                    part = part[out.write(part):]
+                spent["write"] += clock() - now
+                left -= n
+        spent["bytes"] += size
+        spent["count"] += 1
+        if spent["bytes"] - spent["said"] >= 1 << 29:
+            spent["said"] = spent["bytes"]
+            print(f"  copied {spent['bytes'] >> 20} MB in {spent['count']} files: "
+                  f"reading {spent['read']:.0f} s, writing {spent['write']:.0f} s, making files {spent['files']:.0f} s", flush=True)
+
+    disc_files.copy_range = copy_range
+
 
 def check_folders(root):
     """The scripts find their lists by searching folders; says what the system answers when that finds nothing."""
