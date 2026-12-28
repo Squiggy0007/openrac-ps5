@@ -1,0 +1,68 @@
+diff --git a/src/levels/01_pokitaru/LEVEL_01_186DE0.c b/src/levels/01_pokitaru/LEVEL_01_186DE0.c
+index 968d7a931..082a26459 100644
+--- a/src/levels/01_pokitaru/LEVEL_01_186DE0.c
++++ b/src/levels/01_pokitaru/LEVEL_01_186DE0.c
+@@ -1,5 +1,5 @@
+-extern void func_09FB40(void);
++extern void func_09FB40(void *);
+ 
+-void func_186DE0(void) {
+-    func_09FB40();
++void func_186DE0(void *record) {
++    func_09FB40(record);
+ }
+diff --git a/src/levels/01_pokitaru/LEVEL_01_1CC440.c b/src/levels/01_pokitaru/LEVEL_01_1CC440.c
+index 40064c332..894b563b1 100644
+--- a/src/levels/01_pokitaru/LEVEL_01_1CC440.c
++++ b/src/levels/01_pokitaru/LEVEL_01_1CC440.c
+@@ -14,7 +14,7 @@ void func_1CC2D0(void *a0);
+ void func_1CC440(void *a0)
+ {
+     if (D_00398818.b_10 != 0) {
+-        func_1CC288();
++        ((void (*)(void *))func_1CC288)(a0);
+         D_00398818.b_10 = 0;
+     }
+     func_1CC2D0(a0);
+diff --git a/src/levels/20_multiplayer_lobby/LEVEL_20_0E6240.c b/src/levels/20_multiplayer_lobby/LEVEL_20_0E6240.c
+index d6a030313..d3eadedac 100644
+--- a/src/levels/20_multiplayer_lobby/LEVEL_20_0E6240.c
++++ b/src/levels/20_multiplayer_lobby/LEVEL_20_0E6240.c
+@@ -2,8 +2,8 @@
+ extern void *func_0E5858(int index);
+ extern int D_0011A920[];
+ 
+-int func_0E6240(void)
++int func_0E6240(int index)
+ {
+-    char *record = ((char * (*)(void))func_0E5858)();
++    char *record = (char *)func_0E5858(index);
+     return D_0011A920[*(int *)(record + 0xfc8) + 1];
+ }
+diff --git a/src/levels/frontend/FRONTEND_018AB8.c b/src/levels/frontend/FRONTEND_018AB8.c
+index dc2d9b135..1b4a5b2a2 100644
+--- a/src/levels/frontend/FRONTEND_018AB8.c
++++ b/src/levels/frontend/FRONTEND_018AB8.c
+@@ -10,9 +10,9 @@ extern void func_020988(void);
+ extern int func_0211B0(int v);
+ extern int func_020D88(void *a0, void *a1);
+ 
+-void func_018AB8(void)
++void func_018AB8(struct Obj *self)
+ {
+-    ((void (*)(void))func_022938)();
++    func_022938(self);
+     func_0209E0(0);
+     func_020988();
+     func_0211B0(D_00030424);
+diff --git a/src/levels/shared/LEVEL_01_1556D8.c b/src/levels/shared/LEVEL_01_1556D8.c
+index c253b88c4..a6c4afc48 100644
+--- a/src/levels/shared/LEVEL_01_1556D8.c
++++ b/src/levels/shared/LEVEL_01_1556D8.c
+@@ -7,5 +7,5 @@ extern void func_154BA8(void);
+ 
+ void func_1556D8(void *class_record)
+ {
+-    func_154BA8();
++    ((void (*)(void *))func_154BA8)(class_record);
+ }

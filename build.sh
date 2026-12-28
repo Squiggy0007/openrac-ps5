@@ -20,7 +20,8 @@ kit)
 sources)
   git config --global url."https://github.com/OpenRAC/".insteadOf "https://git.openrac.dev/OpenRAC/"
   O="$WORK/openrac"; [[ -d "$O/.git" ]] && git -C "$O" reset -q --hard
-  at https://github.com/OpenRAC/OpenRAC.git "$O" "$OPENRAC_COMMIT"; (cd "$O" && python3 tools/sources.py init); git -C "$O" apply "$R/patches/openrac.patch"
+  at https://github.com/OpenRAC/OpenRAC.git "$O" "$OPENRAC_COMMIT"; [[ -e "$O/games/rac5/decomp/.git" ]] && git -C "$O/games/rac5/decomp" checkout -q -- . ; (cd "$O" && python3 tools/sources.py init); git -C "$O" apply "$R/patches/openrac.patch"
+  git -C "$O/games/rac5/decomp" apply "$R/patches/size-matters.patch"     # five functions that hand on what they were called with
   S="$WORK/SDL"; [[ -d "$S/.git" ]] || git clone -q --depth 1 -b "$SDL_TAG" https://github.com/libsdl-org/SDL.git "$S"
   git -C "$S" reset -q --hard; git -C "$S" clean -qfd; git -C "$S" apply "$R/patches/sdl.patch" ;;
 tools)
