@@ -111,6 +111,11 @@ int py_run(const char *root, const char *script, int argc, const char *const *ar
     for (unsigned i = 0; i < sizeof places / sizeof places[0] && !PyStatus_Exception(s); i++) s = add_path(&c, root, places[i]);
     if (!PyStatus_Exception(s)) s = PyConfig_SetBytesString(&c, &c.program_name, "python3");
     if (!PyStatus_Exception(s)) s = PyConfig_SetBytesString(&c, &c.home, root);
+    /* a place below the app's own folder: looked for at the top of the disk, the console answers EINVAL */
+    char exe[600];
+    snprintf(exe, sizeof exe, "%s/python3", root);
+    if (!PyStatus_Exception(s)) s = PyConfig_SetBytesString(&c, &c.executable, exe);
+    if (!PyStatus_Exception(s)) s = PyConfig_SetBytesString(&c, &c.base_executable, exe);
     if (!PyStatus_Exception(s)) s = Py_InitializeFromConfig(&c);
     PyConfig_Clear(&c);
     if (PyStatus_Exception(s)) { say_status(s); return 1; }

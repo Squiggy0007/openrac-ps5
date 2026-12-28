@@ -14,6 +14,8 @@ i = s.index('\t*-*-vxworks*)\n', s.index('_host_ident=$host_cpu'))
 s = s[:i] + '\t*-*-freebsd*)\n\t\t_host_ident=$host_cpu\n\t\t;;\n' + s[i:]
 open(sys.argv[2], 'w').write(s)
 PY
+# a file that is not there: the console has other errors for it than FileNotFoundError
+sed -i 's/except (FileNotFoundError, PermissionError):/except OSError:/' "$SRC/Modules/getpath.py"
 cp "$OUT/configure-ps5" "$SRC/configure-ps5"; chmod +x "$SRC/configure-ps5"
 cat > "$OUT/config.site" <<'S'
 ac_cv_file__dev_ptmx=no
