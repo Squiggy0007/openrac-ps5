@@ -1,0 +1,95 @@
+{
+ "projects": [
+  {
+   "repository": "https://git.openrac.dev/OpenRAC/rac1-decomp",
+   "progress": {
+    "code": {
+     "done": 3713584,
+     "total": 3713584
+    },
+    "functions": {
+     "done": 5118,
+     "total": 5118
+    }
+   }
+  },
+  {
+   "repository": "https://github.com/lombyte-project/Lombyte",
+   "progress": {
+    "code": {
+     "done": 3547932,
+     "total": 3547932
+    },
+    "functions": {
+     "done": 4244,
+     "total": 4244
+    }
+   }
+  },
+  {
+   "repository": "https://git.openrac.dev/OpenRAC/rac2-decomp",
+   "progress": {
+    "code": {
+     "done": 5524052,
+     "total": 5524052
+    },
+    "functions": {
+     "done": 8527,
+     "total": 8527
+    }
+   }
+  },
+  {
+   "repository": "https://git.openrac.dev/OpenRAC/rac3-decomp",
+   "progress": {
+    "code": {
+     "done": 8222792,
+     "total": 8222792
+    },
+    "functions": {
+     "done": 20033,
+     "total": 20033
+    }
+   }
+  },
+  {
+   "repository": "https://git.openrac.dev/OpenRAC/rac4-decomp",
+   "progress": {
+    "code": {
+     "done": 5719880,
+     "total": 5719880
+    },
+    "functions": {
+     "done": 18978,
+     "total": 18978
+    }
+   }
+  },
+  {
+   "repository": "https://git.openrac.dev/OpenRAC/rac5-sm-decomp",
+   "progress": {
+    "code": {
+     "done": 5138984,
+     "total": 5138984
+    },
+    "functions": {
+     "done": 13301,
+     "total": 13301
+    }
+   }
+  },
+  {
+   "repository": "https://git.openrac.dev/OpenRAC/rac-sac-decomp",
+   "progress": {
+    "code": {
+     "done": 8145496,
+     "total": 8145496
+    },
+    "functions": {
+     "done": 26282,
+     "total": 26282
+    }
+   }
+  }
+ ]
+}
