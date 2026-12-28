@@ -13,7 +13,7 @@ kit)
   at https://github.com/mihawk-99/PS5_Vulkan.git "$WORK/PS5_Vulkan" "$PS5_VULKAN_COMMIT"; at https://github.com/TheUnwelcomed/RUFFLE5 "$WORK/RUFFLE5" "$RUFFLE5_COMMIT"
   if [[ ! -f "$WORK/PS5_Vulkan/.deps/native/radv-release/lib/libvulkan_radeon.ps5.a" ]]; then
     for n in PS5_PayloadSDK PS5_Mesa; do [[ -d "$WORK/$n" ]] || git clone -q --filter=blob:none --no-checkout "https://github.com/mihawk-99/$n.git" "$WORK/$n"; done
-    (cd "$WORK/PS5_Vulkan" && tools/setup-native-dependencies.sh && tools/build-radv.sh release)
+    (cd "$WORK/PS5_Vulkan" && bash tools/setup-native-dependencies.sh && bash tools/build-radv.sh release)
   fi ;;
 sources)
   git config --global url."https://github.com/OpenRAC/".insteadOf "https://git.openrac.dev/OpenRAC/"
