@@ -1,5 +1,6 @@
 #!/bin/bash
 # Puts one of OpenRAC's games together as a PS5 app. SPDX-License-Identifier: GPL-3.0-or-later   usage: link.sh TARGET INPUT...
+# TARGET openrac-<game>-<version> is a game; openrac-launcher the launcher, which also gets what LAUNCHER_EXTRA names (Python, the baker).
 # Shortened from RUFFLE5's build-title.sh (github.com/TheUnwelcomed/RUFFLE5); the link, the checks and the signing are its own.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; TARGET="$1"; shift; INPUTS=()
@@ -15,18 +16,18 @@ BUILD="$TARGET.ps5"; rm -rf "$BUILD"; mkdir -p "$BUILD/obj" "$BUILD/stubs"; TOOL
 if [[ ! -x "$TOOL" ]]; then mkdir -p "$(dirname "$TOOL")"; clang++ -std=c++20 -O2 -I "$VK/.deps/native/zlib/root/usr/include" "$NATIVE"/{native_app_builder,self_container,elf_object,sce_module_writer}.cpp "$VK/.deps/native/zlib/root/usr/lib/libz.a" -o "$TOOL"; fi
 LIBC_PRX="$NATIVE/runtime/libc.prx"; (cd "$NATIVE/runtime" && sha256sum -c libc.prx.sha256 >/dev/null) || die "libc.prx differs from its pinned fingerprint"
 T=(-O2 -Wall -fno-plt -fno-stack-protector -ffunction-sections -fdata-sections)
-VERSION="$(cat "$HERE/VERSION")"; id="$(basename "$TARGET")"; id="${id#openrac-}"; GAME_NAME="${id%%-*}"; GAME_VERSION="${id#*-}"
+VERSION="$(cat "$HERE/VERSION")"; id="$(basename "$TARGET")"; id="${id#openrac-}"; GAME_NAME="${id%%-*}"; GAME_VERSION="${id#*-}"; KIND=(-DGAME="\"$GAME_NAME\"" -DGAME_VERSION="\"$GAME_VERSION\""); WRAPS=(); [[ "$id" == launcher ]] && { KIND=(-DLAUNCHER=1); INPUTS+=(${LAUNCHER_EXTRA:-}); WRAPS=(--wrap=sysconf); }
 cc() { local s="$1" o="$2"; shift 2; "$TCC" -std=gnu11 "${T[@]}" "$@" -c "$s" -o "$BUILD/obj/$o.o"; }
 cc "$M1/shim/ps5_shim.c" shim -DPS5_TITLE -w; cc "$M1/shim/execinfo_stub.c" execinfo; cc "$HERE/shell/dl_stubs.c" dl
 "$AR" rcs "$BUILD/obj/libshim.a" "$BUILD"/obj/{shim,execinfo,dl}.o
-cc "$HERE/shell/main.c" main -DPORT_BUILD="\"$VERSION\"" -DGAME="\"$GAME_NAME\"" -DGAME_VERSION="\"$GAME_VERSION\""; cc "$HERE/shell/libc_fixes.c" libc_fixes; cc "$HERE/shell/speed.c" speed -mavx2
+cc "$HERE/shell/main.c" main -DPORT_BUILD="\"$VERSION\"" "${KIND[@]}"; cc "$HERE/shell/libc_fixes.c" libc_fixes; cc "$HERE/shell/speed.c" speed -mavx2
 VKN="$VK/tooling/native"; [[ -f "$VKN/app_crt.cpp" ]] || VKN="$NATIVE"
 for f in app_crt app_cpp_runtime; do "$TCXX" -std=c++20 "${T[@]}" -fno-exceptions -fno-rtti -c "$VKN/$f.cpp" -o "$BUILD/obj/$f.o"; done
 "$AR" rcs "$BUILD/obj/libpthread.a" "$BUILD/obj/app_cpp_runtime.o"
 for f in libc_ext evo_dns malloc_shim; do cc "$NATIVE/stubs/$f.c" $f -w; done
 RUNTIME=("$BUILD"/obj/{malloc_shim,app_crt,app_cpp_runtime,libc_ext,evo_dns}.o); OBJS=("$BUILD"/obj/{main,speed,libc_fixes}.o)
 # OpenRAC's main becomes openrac_main
-GAME=(); for f in "${INPUTS[@]}"; do case "$f" in */game/common/main.cpp.o|game/common/main.cpp.o) llvm-objcopy --redefine-sym main=openrac_main "$f" "$BUILD/obj/openrac_main.o"; GAME+=("$BUILD/obj/openrac_main.o") ;; *) GAME+=("$f") ;; esac; done
+GAME=(); for f in "${INPUTS[@]}"; do case "$f" in */game/common/main.cpp.o|*openrac-launcher.dir/src/main.cpp.o) llvm-objcopy --redefine-sym main=openrac_main "$f" "$BUILD/obj/openrac_main.o"; GAME+=("$BUILD/obj/openrac_main.o") ;; *) GAME+=("$f") ;; esac; done
 [[ -f "$BUILD/obj/openrac_main.o" ]] || die "OpenRAC's main.cpp.o is not among the inputs"
 # the graphics driver's link recipe (PS5_Vulkan tools/radv-link.sh)
 export PS5_CLANG="$LLVM_BIN/clang"; RES="$("$PS5_CLANG" --print-resource-dir)"
@@ -48,7 +49,7 @@ printf 'int ps5_import_count(void) { return 0; }\nconst char *ps5_import_null(in
 ELF="$BUILD/llvm-pie.elf"
 link_app() {
   "$LLD" -T "$NATIVE/ps5-pie.ld" --eh-frame-hdr --allow-multiple-definition --no-dynamic-linker -z nodynamic-undefined-weak --gc-sections -u _Unwind_Backtrace \
-    --wrap=ioctl --wrap=write --wrap=writev --wrap=clock_gettime --wrap=pthread_set_name_np --wrap=sigaction --wrap=exit "${radv_link_flags[@]}" \
+    --wrap=ioctl --wrap=write --wrap=writev --wrap=clock_gettime --wrap=pthread_set_name_np --wrap=sigaction --wrap=exit "${WRAPS[@]}" "${radv_link_flags[@]}" \
     --version-script "$NATIVE/app-symbols.map" --exclude-libs=ALL --error-limit=0 -L "$BUILD/obj" -e _start -o "$ELF" \
     "${RUNTIME[@]}" "${OBJS[@]}" "$@" "${STUBS[@]}" --start-group "${GAME[@]}" "$BUILD/obj/libshim.a" --end-group \
     "$SYSROOT/lib/libc++.a" "$SYSROOT/lib/libc++abi.a" "$SYSROOT/lib/libunwind.a" "${radv_link_inputs[@]}" \

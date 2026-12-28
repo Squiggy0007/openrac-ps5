@@ -1,5 +1,6 @@
 /* OpenRAC for PS5: start-up code. SPDX-License-Identifier: GPL-3.0-or-later
- * OpenRAC's own main is linked as openrac_main and gets the arguments its launcher would give it.
+ * The program's own main is linked as openrac_main. With LAUNCHER that is launcher/src/main.cpp, the app's eboot; else one of
+ * OpenRAC's games, a program beside it that the launcher starts, with the arguments OpenRAC's launcher would give it.
  * The start-up order and system calls follow RUFFLE5's shell/main.c (GPL-3.0-or-later). */
 #include <errno.h>
 #include <fcntl.h>
@@ -72,7 +73,7 @@ void evo_boot_log(const char *fmt, ...) { (void)fmt; }
 
 /* ---- crashes. OpenRAC writes a report of its own; first crash.txt gets the signal, the place and the calls that led
  * there, as distances from main() (tools/crash.py turns them into names). Only write(): the program's state is unknown. */
-int main(void);
+int main(int argc, char **argv);
 static struct sigaction g_next[32];
 
 static void put(int fd, const char *name, uint64_t v)
@@ -106,7 +107,7 @@ static void on_crash(int sig, siginfo_t *si, void *ctx)
             if (d < 2 * CODE_SPAN) { put(fd, "call ", sp[i] - at); found++; }
         }
         fsync(fd);
-        toast("OpenRAC crashed. Please send crash.txt, start.txt and stderr.txt from /data/openrac");
+        toast("OpenRAC crashed. Please send all the .txt files from /data/openrac");
     }
     if (sig < 32 && g_next[sig].sa_sigaction) g_next[sig].sa_sigaction(sig, si, ctx);
     _exit(3);
@@ -140,6 +141,16 @@ static void crash_setup(void)
     say("crash report: %s", bad ? "not fully available" : "on");
 }
 
+#ifdef LAUNCHER
+#define LOG_NAME "launcher.txt"
+#define ERR_NAME "launcher-errors.txt"
+#define NEXT "exit"
+#else
+#define LOG_NAME "start.txt"
+#define ERR_NAME "stderr.txt"
+#define NEXT "/app0/eboot.bin"      /* back to the launcher */
+#endif
+
 /* ---- the end: exit() runs the program's own handlers, then this one, and the system closes the app (going on past it can
  * crash while driver threads run) */
 static void leave(int seconds)
@@ -147,6 +158,8 @@ static void leave(int seconds)
     const struct timespec wait = {seconds, 100000000L}, ten = {10, 0};
     fsync(g_log);
     nanosleep(&wait, NULL);
+    int e = sceSystemServiceLoadExec(NEXT, NULL);
+    say("LoadExec " NEXT ": 0x%08x", (unsigned)e);
     sceSystemServiceLoadExec("exit", NULL);
     nanosleep(&ten, NULL);
 }
@@ -157,39 +170,48 @@ void __wrap_exit(int code) __attribute__((noreturn));
 void __wrap_exit(int code)
 {
     say("exit code %d", code);
-    if (code) toast("OpenRAC stopped with an error. Please send start.txt and stderr.txt from /data/openrac");
+    if (code) toast("OpenRAC stopped with an error. Please send " LOG_NAME " and " ERR_NAME " from /data/openrac");
     __real_exit(code);
 }
 
-/* ---- which game */
-/* set by link.sh from the program's name, openrac-<game>-<version>, as OpenRAC names its own */
-#ifndef GAME
+/* ---- what runs */
+#ifdef LAUNCHER
+#define NAME "launcher"
+#else
+#ifndef GAME        /* set by link.sh from the program's name, openrac-<game>-<version>, as OpenRAC names its own */
 #define GAME "rac1"
 #define GAME_VERSION "ntsc"
 #endif
-
+#define NAME GAME "-" GAME_VERSION
 static int exists(const char *path) { struct stat s; int ok = stat(path, &s) == 0; say("%s %s", ok ? "found:  " : "missing:", path); return ok; }
+#endif
 
-struct run { int argc; char *argv[16]; };
-static void *game_thread(void *p)
+struct run { int argc; char *argv[64]; };
+static struct run g_run;
+static void add(const char *a) { if (g_run.argc < 63) g_run.argv[g_run.argc++] = strdup(a); }
+
+static void *program_thread(void *p)
 {
-    struct run *r = p;
+    (void)p;
+#ifndef LAUNCHER
     pthread_set_name_np(pthread_self(), "ee");
+#endif
     ps5_fp_ieee();
-    int rc = openrac_main(r->argc, r->argv);
-    say("the game ended with %d", rc);
+    int rc = openrac_main(g_run.argc, g_run.argv);
+    say("the program ended with %d", rc);
     exit(rc);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     ps5_fp_ieee();
     mkdir(DATA_DIR, 0777);
-    g_log = open(DATA_DIR "/start.txt", O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    g_errfd = open(DATA_DIR "/stderr.txt", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    g_log = open(DATA_DIR "/" LOG_NAME, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    g_errfd = open(DATA_DIR "/" ERR_NAME, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     setvbuf(stderr, NULL, _IONBF, 0);
-    say("OpenRAC for PS5, build " PORT_BUILD ", " GAME "-" GAME_VERSION);
+    say("OpenRAC for PS5, build " PORT_BUILD ", " NAME);
     crash_setup();
+    for (int i = 0; i < argc && argv && argv[i]; i++) say("argument %d: %s", i, argv[i]);
     int missing = 0;
     for (int i = 0; i < ps5_import_count(); i++) {
         const char *n = ps5_import_null(i);
@@ -197,43 +219,40 @@ int main(void)
     }
     say("%d system functions checked, %d missing", ps5_import_count(), missing);
     say("graphics init = 0x%08x", (unsigned)sceAgcInit(8));
-
-    char data[200], file[300], levels[300], probes[300], program[64];
-    snprintf(data, sizeof data, DATA_DIR "/active/%s/data", GAME);
-    snprintf(file, sizeof file, "%s/iso_data/%s/sectors.tsv", data, GAME);
-    snprintf(levels, sizeof levels, "%s/port/%s", data, GAME_VERSION);
-    const int have = exists(file) + exists(levels);
-    if (have < 2) {
-        toast("OpenRAC needs the game folder made by OpenRAC on your PC: copy its active folder to /data/openrac");
-        say("hide splash = 0x%08x", (unsigned)sceSystemServiceHideSplashScreen());
-        leave(8);
-        return 1;
-    }
     /* OpenRAC keeps saves, settings and controls in <XDG_DATA_HOME>/openrac */
     setenv("XDG_DATA_HOME", "/data", 1);
     setenv("HOME", DATA_DIR, 1);
     setenv("TMPDIR", DATA_DIR "/tmp", 1);
     mkdir(DATA_DIR "/tmp", 0777);
-    if (chdir(DATA_DIR) != 0) say("chdir: %d", errno);
     atexit(at_end);
+#ifdef LAUNCHER
+    add("/app0/openrac-launcher");
+#else
+    add("/app0/openrac-" NAME);
+    int given = 0;
+    while (given < argc && argv && argv[given] && strcmp(argv[given], "--data")) given++;
+    if (given < argc && argv && argv[given]) for (int i = given; i < argc && argv[i]; i++) add(argv[i]);    /* the launcher's */
+    else {
+        const char *const data = DATA_DIR "/active/" GAME "/data", *const levels = DATA_DIR "/active/" GAME "/data/port/" GAME_VERSION, *const probes = DATA_DIR "/active/" GAME "/data/probes/" GAME_VERSION;
+        if (exists(DATA_DIR "/active/" GAME "/data/iso_data/" GAME "/sectors.tsv") + exists(levels) < 2) {
+            toast("This game is not set up yet: install it from your disc in the launcher");
+            sceSystemServiceHideSplashScreen();
+            leave(5);
+        }
+        add("--data"); add(data); add("--window"); add("--levels"); add(levels);
+        if (exists(probes)) { add("--probes"); add(probes); }
+    }
+#endif
     ps5_speed_start();
     say("hide splash = 0x%08x", (unsigned)sceSystemServiceHideSplashScreen());
-
-    snprintf(program, sizeof program, "/app0/openrac-%s-%s", GAME, GAME_VERSION);
-    static struct run r;
-    char *a[] = {program, "--data", data, "--window", "--levels", levels};
-    for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) r.argv[r.argc++] = a[i];
-    /* the enhanced lighting OpenRAC's launcher prepares, passed on as it does */
-    snprintf(probes, sizeof probes, "%s/probes/%s", data, GAME_VERSION);
-    if (exists(probes)) { r.argv[r.argc++] = "--probes"; r.argv[r.argc++] = strdup(probes); }
-    /* the game on a thread with a large stack: its own functions nest deeper than the main thread allows */
+    /* on a thread with a large stack: the programs' functions nest deeper than the main thread allows */
     pthread_attr_t at;
     pthread_t t;
     pthread_attr_init(&at);
     pthread_attr_setstacksize(&at, 64u << 20);
-    int e = pthread_create(&t, &at, game_thread, &r);
-    say("starting %s: %d", GAME "-" GAME_VERSION, e);
-    if (e) { game_thread(&r); return 1; }
+    int e = pthread_create(&t, &at, program_thread, NULL);
+    say("starting " NAME ": %d", e);
+    if (e) program_thread(NULL);
     pthread_join(t, NULL);
     for (;;) pause();
 }

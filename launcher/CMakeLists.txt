@@ -1,0 +1,43 @@
+# The launcher: a program of its own, for the console (ps5/toolchain.cmake) and, for tests, for a computer.
+# SPDX-License-Identifier: GPL-3.0-or-later
+cmake_minimum_required(VERSION 3.24)
+project(openrac_launcher LANGUAGES C CXX)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(PS5_SDL_DIR "$ENV{PS5_SDL_DIR}" CACHE PATH "SDL 3.4.18 with patches/sdl.patch")
+
+# The games' toolchain turns SDL's 2D drawing off, which they do not use; here it is what draws. Set after project(), so
+# the toolchain's word does not come back, and before SDL reads it.
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+set(SDL_RENDER ON CACHE BOOL "" FORCE)
+set(SDL_RENDER_VULKAN ON CACHE BOOL "" FORCE)
+foreach(off GPU CAMERA AUDIO)
+  set(SDL_${off} OFF CACHE BOOL "" FORCE)
+endforeach()
+add_subdirectory("${PS5_SDL_DIR}" sdl EXCLUDE_FROM_ALL)
+if(PS5)
+  # SDL's CMake asks for its Vulkan drawing on the systems it knows only.
+  target_compile_definitions(SDL3-static PRIVATE SDL_VIDEO_RENDER_VULKAN=1)
+endif()
+
+add_library(openrac_launcher_core STATIC src/json.cpp src/digest.cpp src/files.cpp src/library.cpp src/levels.cpp src/jobs.cpp)
+target_include_directories(openrac_launcher_core PUBLIC src)
+target_compile_options(openrac_launcher_core PRIVATE -Wall -Wextra)
+add_library(openrac_launcher_ui STATIC src/draw.cpp src/app.cpp)
+target_link_libraries(openrac_launcher_ui PUBLIC openrac_launcher_core SDL3::SDL3-static)
+target_compile_options(openrac_launcher_ui PRIVATE -Wall -Wextra)
+add_executable(openrac-launcher src/main.cpp)
+target_link_libraries(openrac-launcher PRIVATE openrac_launcher_ui)
+if(NOT PS5)
+  target_sources(openrac-launcher PRIVATE src/host_mock.cpp)
+  find_package(Threads REQUIRED)
+  target_link_libraries(openrac_launcher_core PUBLIC Threads::Threads)
+  add_executable(openrac-launcher-test tests/core.cpp src/host_mock.cpp)
+  target_link_libraries(openrac-launcher-test PRIVATE openrac_launcher_core)
+endif()

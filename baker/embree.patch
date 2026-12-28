@@ -1,0 +1,42 @@
+--- a/common/sys/alloc.cpp
++++ b/common/sys/alloc.cpp
+@@ -304,6 +304,19 @@
+     return true;
+   }
+ 
++#if defined(OPENRAC_PS5)
++  /* The PS5: the title's heap. Its pages are 16 KiB, so a block cannot be given back in 4 KiB parts, and anonymous mappings
++     come from a small budget. */
++  void* os_malloc(size_t bytes, bool& hugepages)
++  {
++    hugepages = false;
++    return bytes == 0 ? nullptr : alignedMalloc(bytes, 16384);
++  }
++
++  size_t os_shrink(void*, size_t, size_t bytesOld, bool) { return bytesOld; }
++
++  void os_free(void* ptr, size_t bytes, bool) { if (bytes != 0) alignedFree(ptr); }
++#else
+   void* os_malloc(size_t bytes, bool& hugepages)
+   { 
+     if (bytes == 0) {
+@@ -365,6 +378,8 @@
+       throw std::bad_alloc();
+   }
+ 
++#endif
++
+   /* hint for transparent huge pages (THP) */
+   void os_advise(void* pptr, size_t bytes)
+   {
+--- a/common/sys/sysinfo.cpp
++++ b/common/sys/sysinfo.cpp
+@@ -668,7 +668,7 @@
+     static int nThreads = -1;
+     if (nThreads != -1) return nThreads;
+ 
+-#if defined(__MACOSX__) || defined(__ANDROID__)
++#if defined(__MACOSX__) || defined(__ANDROID__) || defined(OPENRAC_PS5)
+     nThreads = sysconf(_SC_NPROCESSORS_ONLN); // does not work in Linux LXC container
+     assert(nThreads);
+ #elif defined(__EMSCRIPTEN__)

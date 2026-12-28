@@ -1,0 +1,84 @@
+// Work that takes a while, on a thread of its own: reading the images' names, and a chain of steps (setting a game up,
+// preparing its lighting). SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <atomic>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "library.h"
+
+struct Step {
+    std::string id;       // the action's
+    std::string phase;    // in a player's words (progress.ts, phaseLabel)
+    bool baker = false;
+    std::string script;   // Python steps: the script, from the tools root
+    Strings args;         // after the script
+    std::string grows;    // a folder that fills up while it runs ...
+    std::uint64_t to = 0; // ... to about this many bytes
+};
+
+struct JobView {
+    enum class State { None, Running, Done, Failed, Stopped };
+    State state = State::None;
+    std::string kind, version, title;  // kind: setup, bake
+    std::string phase, note, left;     // "Kerwan, 3 of 18"; "about 4 minutes left"
+    int step = 0, steps = 0;
+    double percent = -1;               // -1: no count
+    double seconds = 0;                // running for, or how long it took
+    std::string error;
+    Strings lines;                     // the last ones
+};
+
+class Jobs {
+public:
+    ~Jobs();
+    bool busy() const { return m_busy; }
+    void start(std::string kind, const Version& v, std::string title, std::vector<Step> steps);
+    void stop() { m_cancel = 1; }
+    JobView view() const;
+    void forget();  // a finished one's result is no longer shown
+    // How often a job ended: a page reads its state again when it changes.
+    int ended() const { return m_ended; }
+
+private:
+    void run(std::vector<Step> steps);
+    void line(const char* text);
+    void count(double done, double total, const std::string& note);
+    mutable std::mutex m_lock;
+    JobView m_view;
+    std::deque<std::string> m_lines;
+    std::string m_game, m_id;
+    double m_began = 0, m_first_at = 0, m_first_done = -1;
+    std::thread m_thread;
+    std::atomic<bool> m_busy{false};
+    std::atomic<int> m_ended{0};
+    volatile int m_cancel = 0;
+};
+
+// The images in the player's folder and what each is, read on a thread and kept in a file by size and change time.
+class Images {
+public:
+    Images(const Library& library, std::string cache) : m_library(library), m_cache(std::move(cache)) {}
+    ~Images();
+    void look();
+    bool looking() const { return m_looking; }
+    std::vector<Image> found() const;
+    int changes() const { return m_changes; }
+
+private:
+    void run();
+    const Library& m_library;
+    std::string m_cache;
+    mutable std::mutex m_lock;
+    std::vector<Image> m_found;
+    std::thread m_thread;
+    std::atomic<bool> m_looking{false};
+    std::atomic<int> m_changes{0};
+};
+
+double now_seconds();
+// The smallest file taken for a disc (extractor.py, MIN_IMAGE_SIZE); OPENRAC_MIN_IMAGE lowers it for tests.
+std::uint64_t smallest_image();

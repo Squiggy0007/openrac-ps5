@@ -1,0 +1,147 @@
+/* OpenRAC's Python scripts, run inside the app (py_run.h). SPDX-License-Identifier: GPL-3.0-or-later */
+#include <Python.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include "py_run.h"
+
+#ifdef OPENRAC_PS5
+/* the kit's C library has none */
+void explicit_bzero(void *p, size_t n) { volatile unsigned char *b = p; while (n--) *b++ = 0; }
+#endif
+
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static void (*g_line)(void *, const char *);
+static void *g_user;
+static const volatile int *g_cancel;
+static char g_text[4096];
+static size_t g_used;
+
+static void end_line(void)
+{
+    g_text[g_used] = 0;
+    if (g_line) g_line(g_user, g_text);
+    g_used = 0;
+}
+
+static PyObject *host_write(PyObject *self, PyObject *arg)
+{
+    (void)self;
+    Py_ssize_t n;
+    const char *s = PyUnicode_AsUTF8AndSize(arg, &n);
+    char *copy = NULL;
+    if (!s) {   /* a file name that is not UTF-8 */
+        PyErr_Clear();
+        PyObject *b = PyUnicode_AsEncodedString(arg, "utf-8", "replace");
+        if (!b) return NULL;
+        n = PyBytes_GET_SIZE(b);
+        copy = PyMem_RawMalloc((size_t)n + 1);
+        if (copy) memcpy(copy, PyBytes_AS_STRING(b), (size_t)n);
+        Py_DECREF(b);
+        if (!copy) return PyErr_NoMemory();
+        s = copy;
+    }
+    Py_BEGIN_ALLOW_THREADS
+    pthread_mutex_lock(&g_lock);
+    for (Py_ssize_t i = 0; i < n; i++) {
+        if (s[i] == '\n' || s[i] == '\r') { if (g_used) end_line(); }
+        else { g_text[g_used++] = s[i]; if (g_used == sizeof g_text - 1) end_line(); }
+    }
+    pthread_mutex_unlock(&g_lock);
+    Py_END_ALLOW_THREADS
+    PyMem_RawFree(copy);
+    Py_RETURN_NONE;
+}
+
+static PyMethodDef g_methods[] = {{"write", host_write, METH_O, NULL}, {NULL, NULL, 0, NULL}};
+static PyModuleDef_Slot g_slots[] = {{Py_mod_multiple_interpreters, Py_MOD_PER_INTERPRETER_GIL_SUPPORTED}, {0, NULL}};
+static struct PyModuleDef g_module = {PyModuleDef_HEAD_INIT, "_ps5host", NULL, 0, g_methods, g_slots, NULL, NULL, NULL};
+static PyObject *init_host(void) { return PyModuleDef_Init(&g_module); }
+
+/* ---- cancelling: KeyboardInterrupt in the script, asked for again until it ends */
+static volatile int g_running;
+static int interrupt(void *p) { (void)p; if (!g_running) return 0; PyErr_SetNone(PyExc_KeyboardInterrupt); return -1; }
+static void *watch(void *p)
+{
+    (void)p;
+    const struct timespec t = {0, 100000000L};
+    int asked = 0;
+    while (g_running) {
+        nanosleep(&t, NULL);
+        if (g_cancel && *g_cancel && g_running && asked++ % 20 == 0) Py_AddPendingCall(interrupt, NULL);
+    }
+    return NULL;
+}
+
+static void say_status(PyStatus s)
+{
+    char b[400];
+    snprintf(b, sizeof b, "Python could not start: %s: %s", s.func ? s.func : "?", s.err_msg ? s.err_msg : "?");
+    if (g_line) g_line(g_user, b);
+}
+
+static PyStatus add_path(PyConfig *c, const char *root, const char *rest)
+{
+    char p[600];
+    snprintf(p, sizeof p, "%s%s", root, rest);
+    wchar_t *w = Py_DecodeLocale(p, NULL);
+    if (!w) return PyStatus_NoMemory();
+    PyStatus s = PyWideStringList_Append(&c->module_search_paths, w);
+    PyMem_RawFree(w);
+    return s;
+}
+
+int py_run(const char *root, const char *script, int argc, const char *const *argv, void (*line)(void *, const char *), void *user, const volatile int *cancel)
+{
+    static int named;
+    int status = 1;
+    g_line = line; g_user = user; g_cancel = cancel; g_used = 0;
+    if (!named++) PyImport_AppendInittab("_ps5host", init_host);
+    PyPreConfig pre;
+    PyPreConfig_InitIsolatedConfig(&pre);
+    pre.utf8_mode = 1;
+    PyStatus s = Py_PreInitialize(&pre);
+    if (PyStatus_Exception(s)) { say_status(s); return 1; }
+    PyConfig c;
+    PyConfig_InitIsolatedConfig(&c);
+    c.site_import = 0; c.write_bytecode = 0; c.install_signal_handlers = 0; c.pathconfig_warnings = 0; c.use_environment = 0; c.buffered_stdio = 0;
+    c.module_search_paths_set = 1;
+    static const char *const places[] = {"/python314.zip", "/python", "/extractor", "/tools", "/lib-dynload"};
+    for (unsigned i = 0; i < sizeof places / sizeof places[0] && !PyStatus_Exception(s); i++) s = add_path(&c, root, places[i]);
+    if (!PyStatus_Exception(s)) s = PyConfig_SetBytesString(&c, &c.program_name, "python3");
+    if (!PyStatus_Exception(s)) s = PyConfig_SetBytesString(&c, &c.home, root);
+    if (!PyStatus_Exception(s)) s = Py_InitializeFromConfig(&c);
+    PyConfig_Clear(&c);
+    if (PyStatus_Exception(s)) { say_status(s); return 1; }
+
+    pthread_t w;
+    g_running = 1;
+    const int watching = pthread_create(&w, NULL, watch, NULL) == 0;
+    PyObject *m = PyImport_ImportModule("ps5_run"), *args = PyList_New(0), *r = NULL;
+    for (int i = 0; args && i < argc; i++) {
+        PyObject *a = PyUnicode_DecodeFSDefault(argv[i]);
+        if (a) { PyList_Append(args, a); Py_DECREF(a); }
+    }
+    if (m && args) r = PyObject_CallMethod(m, "run", "ssO", root, script, args);
+    if (r) status = (int)PyLong_AsLong(r);
+    else if (PyErr_ExceptionMatches(PyExc_KeyboardInterrupt)) { PyErr_Clear(); status = 130; }
+    else {
+        PyObject *e = PyErr_GetRaisedException(), *t = e ? PyObject_Repr(e) : NULL;
+        const char *u = t ? PyUnicode_AsUTF8(t) : NULL;
+        char b[600];
+        snprintf(b, sizeof b, "Python: %s", u ? u : "unknown error");
+        if (g_line) g_line(g_user, b);
+        Py_XDECREF(t); Py_XDECREF(e); PyErr_Clear();
+    }
+    g_running = 0;
+    Py_XDECREF(r); Py_XDECREF(args); Py_XDECREF(m);
+    Py_BEGIN_ALLOW_THREADS
+    if (watching) pthread_join(w, NULL);
+    Py_END_ALLOW_THREADS
+    PyErr_Clear();
+    if (Py_FinalizeEx() < 0 && g_line) g_line(g_user, "Python did not end cleanly");
+    if (g_used) end_line();
+    if (cancel && *cancel) status = 130;
+    return status;
+}

@@ -1,0 +1,26 @@
+// What the launcher asks of the machine it runs on. SPDX-License-Identifier: GPL-3.0-or-later
+// The console's side is in ps5/; host_mock.cpp is a computer's, for tests and pictures.
+#pragma once
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef void (*host_line)(void* user, const char* line);
+
+// Runs one of OpenRAC's Python scripts and waits for it. `script` is relative to the tools root; each line it prints
+// (either stream) goes to `line`. Stops soon after *cancel is not 0. Returns the exit status.
+int host_run_python(const char* script, int argc, const char* const* argv, host_line line, void* user, const volatile int* cancel);
+
+// The same for the lighting baker. -1 when there is none. With argc 0 nothing runs: 0 when there is a baker, else -1.
+int host_run_baker(int argc, const char* const* argv, host_line line, void* user, const volatile int* cancel);
+
+// Starts a game ("rac1-ntsc") in the launcher's place, with the arguments after the program's name. Returns only on
+// failure, with the system's error number.
+int host_play(const char* id, int argc, const char* const* argv);
+
+const char* host_tools_root(void);  // OpenRAC's scripts and lists: launcher/actions.json, games/, tools/, extractor/ ...
+const char* host_data_root(void);   // the player's files: /data/openrac
+const char* host_app_root(void);    // the app's own folder: openrac-<game>-<version>.bin, launcher/ (the fonts)
+void host_log(const char* line);
+#ifdef __cplusplus
+}
+#endif
