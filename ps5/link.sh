@@ -26,6 +26,7 @@ VKN="$VK/tooling/native"; [[ -f "$VKN/app_crt.cpp" ]] || VKN="$NATIVE"
 for f in app_crt app_cpp_runtime; do "$TCXX" -std=c++20 "${T[@]}" -fno-exceptions -fno-rtti -c "$VKN/$f.cpp" -o "$BUILD/obj/$f.o"; done
 "$AR" rcs "$BUILD/obj/libpthread.a" "$BUILD/obj/app_cpp_runtime.o"
 for f in libc_ext evo_dns malloc_shim; do cc "$NATIVE/stubs/$f.c" $f -w; done
+[[ -z "${LAUNCHER_EXTRA:-}" ]] || cc "$HERE/kit/malloc_launcher.c" malloc_shim -w      # Python, and many levels at once
 RUNTIME=("$BUILD"/obj/{malloc_shim,app_crt,app_cpp_runtime,libc_ext,evo_dns}.o); OBJS=("$BUILD"/obj/{main,speed,libc_fixes,pack,disk_speed,context,kit_threads,kit_cxa,kit_memstream}.o)
 # OpenRAC's main becomes openrac_main
 GAME=(); for f in "${INPUTS[@]}"; do case "$f" in */game/common/main.cpp.o|*openrac-launcher.dir/src/main.cpp.o) llvm-objcopy --redefine-sym main=openrac_main "$f" "$BUILD/obj/openrac_main.o"; GAME+=("$BUILD/obj/openrac_main.o") ;; *) GAME+=("$f") ;; esac; done

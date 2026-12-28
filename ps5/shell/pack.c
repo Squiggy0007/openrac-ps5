@@ -121,10 +121,19 @@ static int tidy(const char *path, char *out)
 static uint32_t hash_of(const char *s) { uint32_t h = 2166136261u; while (*s) h = (h ^ (uint8_t)*s++) * 16777619u; return (h ^ h >> 16) % HASH; }
 static node *find(const char *path) { for (node *n = g_hash[hash_of(path)]; n; n = n->same) if (!n->gone && !strcmp(n->path, path)) return n; return NULL; }
 
+__attribute__((weak)) void host_log(const char *);
+__attribute__((weak)) void openrac_memory(unsigned long long to[5]);      /* kit/malloc_launcher.c */
+static void memory_text(char *t, size_t n)
+{
+    unsigned long long m[5] = {0};
+    if (openrac_memory) openrac_memory(m);
+    snprintf(t, n, "%llu MB taken from the system, %llu MB of it in blocks of which %llu MB are used, %llu refused, the last of %llu bytes", m[0], m[1], m[2], m[3], m[4]);
+}
+static void no_memory(void) { static int said; char t[240]; if (said++ || !host_log) return; memcpy(t, "memory: ", 8); memory_text(t + 8, sizeof t - 8); host_log(t); errno = ENOMEM; }
 static node *add(const char *path, node *parent, int dir, mount *in)
 {
     node *n = calloc(1, sizeof *n);
-    if (!n || !(n->path = strdup(path))) { free(n); errno = ENOMEM; return NULL; }     /* the console's malloc does not say it */
+    if (!n || !(n->path = strdup(path))) { free(n); no_memory(); errno = ENOMEM; return NULL; }     /* the console's malloc does not say it */
     const uint32_t h = hash_of(path);
     n->dir = (uint8_t)dir; n->in = in; n->number = g_number++; n->when = in ? in->when : time(NULL);
     n->same = g_hash[h]; g_hash[h] = n;
@@ -476,8 +485,10 @@ static void put_index(struct out *o, node *n, size_t skip)      /* a folder befo
 static int g_written_fd;
 static uint64_t g_written_at;
 static char g_written_path[1200];
+__attribute__((weak)) void openrac_memory_back(void);
 static int write_pack(node *n, const char *dest)
 {
+    if (openrac_memory_back) openrac_memory_back();     /* the levels' interpreters have ended */
     char p[1200], to[1200];
     const int begun = n == g_spill_top;       /* most of it is in a file already */
     if (__real_mkdir(dest, 0777) != 0) { DIR *d = __real_opendir(dest); if (!d) return -1; int full = 0; for (struct dirent *e; (e = __real_readdir(d));) full |= strcmp(e->d_name, ".") && strcmp(e->d_name, ".."); __real_closedir(d); if (full) { errno = ENOTEMPTY; return -1; } }
@@ -565,15 +576,16 @@ static int spill_large(node *n, uint32_t change, uint8_t *b)
     if (!n->gone && n->opened == 1 && n->change == change && n->size == size && g_spill.at == at + size) { free(n->data); n->data = NULL; n->room = 0; n->at = at; n->spilt = 1; }
     return 1;
 }
-/* for the log, each GB: what is still in memory */
-__attribute__((weak)) void host_log(const char *);
+/* for the log, each 256 MB: what is still in memory */
 static uint64_t held(const node *n) { uint64_t all = n->dir || n->spilt ? 0 : n->room; for (const node *c = n->child; c; c = c->next) all += held(c); return all; }
 static void spill_say(void)
 {
-    if (!host_log || !g_spill_top || (g_spill.at >> 30 == g_spill.said && !g_spill.bad)) return;
-    char t[200];
+    if (!host_log || !g_spill_top || (g_spill.at >> 28 == g_spill.said && !g_spill.bad)) return;
+    char t[240];
     snprintf(t, sizeof t, "the levels' file: %llu MB written, %llu MB in memory, %zu files wait%s", (unsigned long long)(g_spill.at >> 20), (unsigned long long)(held(g_spill_top) >> 20), g_spill.n, g_spill.bad ? "; the disk takes no more" : "");
-    g_spill.said = g_spill.at >> 30;
+    g_spill.said = g_spill.at >> 28;
+    host_log(t);
+    memcpy(t, "memory: ", 8); memory_text(t + 8, sizeof t - 8);
     host_log(t);
 }
 /* with the lock held on both ends; it is let go while the disk works */
