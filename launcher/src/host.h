@@ -1,6 +1,7 @@
 // What the launcher asks of the machine it runs on. SPDX-License-Identifier: GPL-3.0-or-later
 // The console's side is in ps5/; host_mock.cpp is a computer's, for tests and pictures.
 #pragma once
+#include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -20,6 +21,7 @@ int host_play(const char* id, int argc, const char* const* argv);
 const char* host_tools_root(void);  // OpenRAC's scripts and lists: launcher/actions.json, games/, tools/, extractor/ ...
 const char* host_data_root(void);   // the player's files: /data/openrac
 const char* host_app_root(void);    // the app's own folder: openrac-<game>-<version>.bin, launcher/ (the fonts)
+uint64_t host_free_space(const char *folder);   // bytes; 0: the system does not say
 void host_log(const char* line);
 #ifdef __cplusplus
 }

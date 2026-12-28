@@ -102,7 +102,7 @@ App::~App() {
 
 void App::refresh() {
     m_found = m_images.found();
-    m_free = files::free_space(m_library.paths().data);
+    m_free = host_free_space(m_library.paths().data.c_str());
     m_states.clear();
     for (const Game& g : m_library.games()) m_states.push_back(state_of(g));
     read_page();
@@ -326,7 +326,7 @@ void App::set_up(bool then_play) {
         return;
     }
     if (m_jobs.busy()) { toast("Wait until \"" + m_jobs.view().title + "\" is done, or stop it.", true); return; }
-    m_free = files::free_space(m_library.paths().data);
+    m_free = host_free_space(m_library.paths().data.c_str());
     if (m_free && m_free < s.needs) {
         ask("Not enough space", s.game->title + " needs about " + size_text(s.needs) + ", and " + size_text(m_free) + " is free. Remove another game's set-up, or something else on the PS5, and try again.", {{"Close", [] {}, true}});
         return;

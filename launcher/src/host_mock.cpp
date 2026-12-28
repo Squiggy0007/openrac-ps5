@@ -1,3 +1,4 @@
+#include <sys/statvfs.h>
 // host.h on a computer, for tests and pictures: OPENRAC_TOOLS, OPENRAC_DATA and OPENRAC_APP name the folders. With
 // OPENRAC_MOCK_SLOW a step only pretends, for that many seconds; else Python really runs. SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
@@ -34,6 +35,7 @@ extern "C" {
 const char* host_tools_root(void) { return env("OPENRAC_TOOLS", "/tmp/openrac/tools"); }
 const char* host_data_root(void) { return env("OPENRAC_DATA", "/tmp/openrac/data"); }
 const char* host_app_root(void) { return env("OPENRAC_APP", "/tmp/openrac/app"); }
+uint64_t host_free_space(const char *folder) { struct statvfs s; return statvfs(folder, &s) == 0 ? uint64_t(s.f_bavail) * s.f_frsize : 0; }
 void host_log(const char* line) { std::fprintf(stderr, "%s\n", line); }
 
 int host_run_python(const char* script, int argc, const char* const* argv, host_line line, void* user, const volatile int* cancel) {

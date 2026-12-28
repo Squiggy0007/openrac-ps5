@@ -5,7 +5,6 @@
 #include <cstring>
 #include <dirent.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <unistd.h>
 
 #include "library.h"
@@ -73,12 +72,6 @@ bool remove_tree(const std::string& path, std::string& error, const std::functio
     } else if (unlink(path.c_str()) == 0) return true;
     error = "cannot remove " + path + ": " + std::strerror(errno);
     return false;
-}
-
-std::uint64_t free_space(const std::string& path) {
-    struct statvfs s;
-    if (statvfs(path.c_str(), &s) != 0) return 0;
-    return std::uint64_t(s.f_bavail) * std::uint64_t(s.f_frsize ? s.f_frsize : s.f_bsize);
 }
 
 }  // namespace files

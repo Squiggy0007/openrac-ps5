@@ -76,7 +76,6 @@ Strings list(const std::string& dir);                                           
 bool make_dirs(const std::string& path);
 // Links are taken away, never followed. go_on: asked before each file; false ends it.
 bool remove_tree(const std::string& path, std::string& error, const std::function<bool()>& go_on = {});
-std::uint64_t free_space(const std::string& path);              // 0: unknown
 }  // namespace files
 
 class Library {
