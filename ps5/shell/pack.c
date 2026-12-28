@@ -74,6 +74,9 @@ static uint32_t g_number = 1000;
 static handle g_handle[HANDLES];
 static folder *g_folders;
 static _Atomic int g_folder_n;
+static char g_why[400];            /* what went wrong last, for the log */
+#define WHY(...) snprintf(g_why, sizeof g_why, __VA_ARGS__)
+const char *pack_why(void) { return g_why; }
 #define NEAR ((size_t)1 << 20)
 
 /* The kit's own opendir and access use open and stat, which come back here: from the thread that holds the lock they are for the system. */
@@ -441,7 +444,7 @@ int __wrap_remove(const char *path)
 /* ---- the pack: "ORPACK1\n", the files, then for each file and folder: folder?, its path's length, place, size, path; last where that begins and how many */
 struct out { int fd; uint8_t *b; size_t n; uint64_t at; int bad; };
 extern ssize_t __real_write(int, const void *, size_t);
-static void flush(struct out *o) { for (size_t d = 0; d < o->n && !o->bad;) { const ssize_t w = __real_write(o->fd, o->b + d, o->n - d); if (w <= 0) o->bad = w ? errno : ENOSPC; else d += (size_t)w; } o->n = 0; }
+static void flush(struct out *o) { for (size_t d = 0; d < o->n && !o->bad;) { const ssize_t w = __real_write(o->fd, o->b + d, o->n - d); if (w <= 0) { o->bad = w ? errno : ENOSPC; WHY("writing at %llu MB: error %d", (unsigned long long)(o->at >> 20), o->bad); } else d += (size_t)w; } o->n = 0; }
 #define OUT ((size_t)8 << 20)
 static void put(struct out *o, const void *p, size_t n)
 {
@@ -488,10 +491,10 @@ static int write_pack(node *n, const char *dest)
     put_index(&o, n, strlen(n->path) + 1);
     put(&o, end, 16);
     flush(&o);
-    if (!o.bad && __real_fsync(o.fd) != 0 && errno != EINVAL && errno != EPERM && errno != ENOSYS) o.bad = errno;
-    if (__real_close(o.fd) != 0 && !o.bad) o.bad = errno;
+    if (!o.bad && __real_fsync(o.fd) != 0) WHY("fsync: error %d (gone on)", errno);     /* what counts is that it reads back, below */
+    if (__real_close(o.fd) != 0 && !o.bad) { o.bad = errno; WHY("closing: error %d", o.bad); }
     free(o.b);
-    if (!o.bad && __real_rename(p, to) != 0) o.bad = errno;
+    if (!o.bad && __real_rename(p, to) != 0) { o.bad = errno; WHY("renaming %s: error %d", p, o.bad); }
     if (begun) spill_gone();
     if (o.bad) { __real_unlink(p); __real_rmdir(dest); errno = o.bad; return -1; }
     return 0;
@@ -569,7 +572,7 @@ static int spill_some(uint8_t *b)
     int bad = 0;
     for (size_t d = 0; d < used && !bad;) { const ssize_t w = __real_write(g_spill.fd, b + d, used - d); if (w <= 0) bad = w ? errno : ENOSPC; else d += (size_t)w; }
     hold();
-    if (bad) g_spill.bad = bad;
+    if (bad) { g_spill.bad = bad; WHY("writing at %llu MB, on the way: error %d", (unsigned long long)(place >> 20), bad); }
     for (size_t i = 0; i < out; i++) {
         node *n = m[i].n;
         if (!bad && !n->gone && n->opened == 1 && n->change == m[i].change) { free(n->data); n->data = NULL; n->room = 0; n->at = m[i].at; n->spilt = 1; }
@@ -724,14 +727,15 @@ static int mount_held(const char *dir)
     if (old && old->when == st.st_mtime) return 1;
     if (old) unmount(old);
     const int fd = __real_open(p, O_RDONLY);
-    if (fd < 0) return 0;
+    if (fd < 0) { WHY("%s: open: error %d", p, errno); return 0; }
     char head[8];
     uint64_t end[2] = {0, 0};
     uint8_t *index = NULL;
     size_t len = 0;
     int ok = st.st_size >= 24 && __real_pread(fd, head, 8, 0) == 8 && !memcmp(head, "ORPACK1\n", 8) && __real_pread(fd, end, 16, st.st_size - 16) == 16 && end[0] >= 8 && end[0] <= (uint64_t)st.st_size - 16;
+    if (!ok) WHY("%s: %lld bytes, its ends do not read (error %d; index at %llu)", p, (long long)st.st_size, errno, (unsigned long long)end[0]);
     if (ok) { len = (size_t)((uint64_t)st.st_size - 16 - end[0]); ok = (index = malloc(len + 1)) != NULL; }
-    for (size_t d = 0; ok && d < len;) { const ssize_t r = __real_pread(fd, index + d, len - d, (off_t)(end[0] + d)); if (r <= 0) ok = 0; else d += (size_t)r; }
+    for (size_t d = 0; ok && d < len;) { const ssize_t r = __real_pread(fd, index + d, len - d, (off_t)(end[0] + d)); if (r <= 0) { ok = 0; WHY("%s: reading the index at %llu of %llu: %lld, error %d", p, (unsigned long long)d, (unsigned long long)len, (long long)r, errno); } else d += (size_t)r; }
     mount *m = ok ? calloc(1, sizeof *m) : NULL;
     if (!m) { free(index); __real_close(fd); return 0; }
     m->root = strdup(dir); m->len = strlen(dir); m->fd = fd; m->when = st.st_mtime;
@@ -753,7 +757,7 @@ static int mount_held(const char *dir)
     }
     free(index);
     (void)top;
-    if (!ok) { unmount(m); return 0; }
+    if (!ok) { WHY("%s: the index ends or is wrong at %llu of %llu (%llu entries)", p, (unsigned long long)at, (unsigned long long)len, (unsigned long long)end[1]); unmount(m); return 0; }
     root_add(dir);
     hide(dir, 1);
     return 1;

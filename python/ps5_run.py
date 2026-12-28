@@ -270,9 +270,15 @@ def levels_in_memory(module, dest):
         def building(folder):
             build(folder)
             ended.append(clock())
-            print("  writing the levels to the disk", flush=True)
+            print("  finishing the levels' file", flush=True)
 
-        out = publish(path, building, *args, **kwargs)
+        try:
+            out = publish(path, building, *args, **kwargs)
+        except OSError:
+            print(f"  the levels' file: {_ps5host.why()}", flush=True)
+            raise
+        if why := _ps5host.why():
+            print(f"  the levels' file: {why}", flush=True)
         pack = os.path.join(out, "levels.pack")
         size = os.stat(pack).st_size >> 20 if os.path.exists(pack) else 0
         print(f"  written in {clock() - ended[0]:.0f} s, {size} MB in one file", flush=True)
