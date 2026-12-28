@@ -40,7 +40,7 @@ int main(int argc, char** argv) {
     assert(ini::with_value("a = 1", "b", "2") == "a = 1\nb = 2\n");
     assert(player_folder(l.paths(), "assets/port/rac1/pal/level_00") == std::string(host_data_root()) + "/active/rac1/data/port/pal/level_00");
     assert(player_folder(l.paths(), "assets/levels/rac1").empty() && player_folder(l.paths(), "assets/levels/rac1/pal/../../x").empty() && player_folder(l.paths(), "assets/godot/rac1/pal").empty());
-    assert(size_text(999'999) == "1,0 MB" && size_text(4'212'345'678) == "4,2 GB" && size_text(12) == "12 bytes");
+    assert(size_text(999'999) == "1.0 MB" && size_text(4'212'345'678) == "4.2 GB" && size_text(12) == "12 bytes");
     assert(elapsed_text(125) == "2 min 05 s" && percent_text(59.3217) == "59,32 %");
     assert(level_name("rac1", 3) == "Kerwan" && level_name("rac3", 99) == "Level 99");
     assert(title_lines("Ratchet & Clank: Going Commando").second == "Going Commando" && title_lines("Ratchet: Deadlocked").second.empty());
