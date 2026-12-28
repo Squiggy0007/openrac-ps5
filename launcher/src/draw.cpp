@@ -186,6 +186,7 @@ SDL_Texture* Canvas::mask(int w, int h, const std::vector<unsigned char>& covera
     SDL_Texture* t = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
     if (!t) return nullptr;
     SDL_UpdateTexture(t, nullptr, px.data(), w * 4);
+    m_sent++;
     SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
     SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
     return t;
@@ -346,6 +347,7 @@ const Canvas::Glyph* Canvas::glyph(Font f, int px, int index, int part) {
         for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) out[std::size_t(j * (w + 1) + i)] = Uint32(grey[std::size_t(j * w + i)]) << 24 | 0xffffff;
         const SDL_Rect at{m_atlas_x, m_atlas_y, w + 1, h + 1};
         SDL_UpdateTexture(m_atlas, &at, out.data(), (w + 1) * 4);
+        m_sent++;
         g.at = {float(m_atlas_x), float(m_atlas_y), float(w), float(h)};
         m_atlas_x += w + 1;
         m_atlas_row = std::max(m_atlas_row, h);

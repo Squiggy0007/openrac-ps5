@@ -28,6 +28,7 @@ public:
     App(Library& library, Canvas& canvas);
     void key(Key k);
     void draw(double now);
+    void paint(double now);
     bool quit() const { return m_quit; }
     bool still() const;  // nothing moves: it need not be drawn at the screen's rate
 

@@ -25,6 +25,9 @@ public:
     ~Canvas();
     void begin(Colour back);
     void present() { SDL_RenderPresent(m_renderer); }
+    // How many pictures (letters, icons) were sent to the graphics chip since it was last asked. One sent in the middle of a
+    // frame costs what was drawn before it, on the PS5: such a frame is drawn again, not shown.
+    int take_sent() { const int n = m_sent; m_sent = 0; return n; }
 
     void rect(float x, float y, float w, float h, Colour c);
     void round(float x, float y, float w, float h, float r, Colour c);
@@ -57,6 +60,7 @@ private:
     void quad(SDL_Texture* t, float x, float y, float w, float h, Colour c, const SDL_FRect* from = nullptr);
     void vertices(const std::vector<SDL_Vertex>& v, const std::vector<int>& i);
     SDL_Renderer* m_renderer = nullptr;
+    int m_sent = 0;
     float m_scale = 1;
     std::vector<Face*> m_faces;
     SDL_Texture* m_atlas = nullptr;

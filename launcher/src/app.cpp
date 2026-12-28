@@ -1161,6 +1161,15 @@ void App::dialog() {
 // ---- a frame
 
 void App::draw(double now) {
+    for (int i = 0; i < 4; i++) {
+        c.take_sent();
+        paint(now);
+        if (!c.take_sent()) break;
+    }
+    c.present();
+}
+
+void App::paint(double now) {
     m_now = now;
     if (m_jobs.ended() != m_seen_jobs) { m_seen_jobs = m_jobs.ended(); ended(); }
     if (m_images.changes() != m_seen_images) { m_seen_images = m_images.changes(); refresh(); }
@@ -1194,5 +1203,5 @@ void App::draw(double now) {
         if (!first.empty()) focus() = first;
         else if (!m_dialog && m_zone == 1 && (m_page == Page::Games || m_page == Page::Mods)) m_zone = 0;
     }
-    c.present();
+    
 }

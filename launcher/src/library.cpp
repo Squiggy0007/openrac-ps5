@@ -390,14 +390,14 @@ std::string size_text(std::uint64_t bytes) {
     if (value >= 1000 && unit < 4) { value /= 1000; unit++; }
     char t[40];
     std::snprintf(t, sizeof t, unit && value < 10 ? "%.1f" : "%.0f", value);
-    if (char* dot = std::strchr(t, '.')) *dot = ',';
+
     return std::string(t) + " " + units[unit];
 }
 
 std::string percent_text(double p) {
     char t[40];
     std::snprintf(t, sizeof t, "%.2f %%", p);
-    if (char* dot = std::strchr(t, '.')) *dot = ',';
+
     return t;
 }
 
