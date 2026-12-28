@@ -63,7 +63,7 @@ ac_cv_func_fexecve=no
 ac_cv_func_system=no
 ac_cv_func_sigaltstack=no
 ac_cv_func_pthread_getname_np=no
-ac_cv_func_getentropy=no
+ac_cv_func_getentropy=yes
 ac_cv_func_getrandom=no
 ac_cv_header_libintl_h=no
 ac_cv_header_execinfo_h=no
@@ -71,7 +71,7 @@ ac_cv_header_link_h=no
 S
 cd "$OUT"
 export CONFIG_SITE="$OUT/config.site" PS5_PAYLOAD_SDK MODULE_BUILDTYPE=static ZLIB_CFLAGS="-I$Z/include" ZLIB_LIBS="$Z/lib/libz.a"
-B="$PS5_PAYLOAD_SDK/bin"; F="-O2 -march=x86-64-v3 -mtune=znver2 -ffunction-sections -fdata-sections -fno-builtin-wcslen -DOPENRAC_PS5=1 -include pthread_np.h"
+B="$PS5_PAYLOAD_SDK/bin"; F="-O2 -march=x86-64-v3 -mtune=znver2 -ffunction-sections -fdata-sections -fno-builtin-wcslen -DOPENRAC_PS5=1 -include $HERE/ps5_python.h"
 off=(); for m in _ssl _hashlib _ctypes _ctypes_test _curses _curses_panel readline _dbm _gdbm _sqlite3 _tkinter _lzma _bz2 _uuid _zstd _socket _posixshmem _multiprocessing _posixsubprocess \
   syslog grp termios resource fcntl nis ossaudiodev _scproxy _testcapi _testlimitedcapi _testinternalcapi _testbuffer _testimportmultiple _testmultiphase _testsinglephase _testexternalinspection _testclinic _testclinic_limited \
   xxlimited xxlimited_35 xxsubtype _xxtestfuzz _remote_debugging _interpqueues_off; do off+=("py_cv_module_$m=n/a"); done

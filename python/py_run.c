@@ -9,6 +9,8 @@
 #ifdef OPENRAC_PS5
 /* the kit's C library has none */
 void explicit_bzero(void *p, size_t n) { volatile unsigned char *b = p; while (n--) *b++ = 0; }
+void arc4random_buf(void *, size_t);
+int getentropy(void *p, size_t n) { arc4random_buf(p, n); return 0; }
 #endif
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;

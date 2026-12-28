@@ -13,7 +13,14 @@ int sceSystemServiceLoadExec(const char *path, char *const argv[]);
 const char *host_tools_root(void) { return "/app0/tools"; }
 const char *host_data_root(void) { return "/data/openrac"; }
 const char *host_app_root(void) { return "/app0"; }
-void host_log(const char *line) { fprintf(stderr, "%s\n", line); }
+/* by write(): the console's stdio would keep it from the log file (main.c) */
+void host_log(const char *line)
+{
+    char b[2048];
+    int n = snprintf(b, sizeof b, "%s\n", line);
+    if (n > 0) write(2, b, n < (int)sizeof b ? (size_t)n : sizeof b - 1);
+}
+static void say(const char *what, unsigned code) { char b[200]; snprintf(b, sizeof b, "%s 0x%08x", what, code); host_log(b); }
 
 /* Each job on a thread of its own with a large stack: Python and the baker nest deep. */
 struct job { int python; const char *script; int argc; const char *const *argv; host_line line; void *user; const volatile int *cancel; int status; };
@@ -67,12 +74,12 @@ int host_play(const char *id, int argc, const char *const *argv)
     char path[100], *a[64];
     int n = 0;
     snprintf(path, sizeof path, "/app0/openrac-%s.bin", id);
-    if (access(path, R_OK) != 0) { fprintf(stderr, "%s is not there\n", path); return -1; }
+    if (access(path, R_OK) != 0) { say(path, 0xffffffffu); return -1; }
     for (int i = 0; i < argc && n < 63; i++) a[n++] = (char *)argv[i];
     a[n] = NULL;
-    fprintf(stderr, "starting %s\n", path);
+    host_log(path);
     int e = sceSystemServiceLoadExec(path, a);
-    fprintf(stderr, "LoadExec: 0x%08x\n", (unsigned)e);
+    say("LoadExec:", (unsigned)e);
     if (e == 0) for (int i = 0; i < 100; i++) usleep(100000);    /* the system replaces this program */
     return e ? e : -2;
 }
