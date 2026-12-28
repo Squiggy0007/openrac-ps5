@@ -137,6 +137,7 @@ jobs:
         with: {pattern: game-*, path: games, merge-multiple: true}
       - run: mkdir -p work/ps5; cp games/* work/ps5/; ls -la work/ps5
       - name: Launcher and app
+        env: {OPENRAC_STORE: '1'}     # what is public carries none of Sony's or the studios' pictures (ps5/package.sh)
         run: .github/step.sh ./build.sh app rac1-ntsc rac2-ntsc rac2-ntsc2 rac3-ntsc rac5-ntsc
       - uses: actions/cache/save@v4
         if: always()

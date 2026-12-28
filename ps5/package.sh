@@ -23,6 +23,7 @@ for f in glob.glob(src + "/discs/*.webp"):
 PY
 cp "$O/launcher/THIRD_PARTY_NOTICES.md" "$APP/launcher/art/"; fi
 cp "$O/"{COPYING,LICENSE.md,THIRD_PARTY_NOTICES.md,CREDITS.md} "$APP/"
+if [[ -n "${OPENRAC_STORE:-}" && -e "$APP/launcher/art" ]]; then echo "the games' pictures in a public app" >&2; exit 1; fi
 if find "$APP" \( -iname '*.iso' -o -iname '*.elf' -o -iname '*.wad' -o -iname 'SC[UE]S*' \) | grep .; then echo "game data in the app" >&2; exit 1; fi
 # What this version is, for its own launcher and, beside the zip, for the older ones that look for it (launcher/src/update.cpp).
 python3 - "$APP" "$V" "$O" "$HERE/NOTES" <<'PY'
