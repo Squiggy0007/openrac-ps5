@@ -1,5 +1,5 @@
 diff --git a/port/cmake/Dependencies.cmake b/port/cmake/Dependencies.cmake
-index c1d4af9..06a70b8 100644
+index c1d4af97..06a70b84 100644
 --- a/port/cmake/Dependencies.cmake
 +++ b/port/cmake/Dependencies.cmake
 @@ -73,7 +73,7 @@ else()
@@ -12,7 +12,7 @@ index c1d4af9..06a70b8 100644
    endif()
    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 diff --git a/port/cmake/Window.cmake b/port/cmake/Window.cmake
-index 89075d2..0202f63 100644
+index 89075d25..0202f638 100644
 --- a/port/cmake/Window.cmake
 +++ b/port/cmake/Window.cmake
 @@ -90,7 +90,7 @@ target_include_directories(openrac_platform PRIVATE "${PROJECT_SOURCE_DIR}/../sd
@@ -25,7 +25,7 @@ index 89075d2..0202f63 100644
    target_link_libraries(openrac_taunter_output PUBLIC openrac_common openrac_sdl3 openrac_taunter)
  else()
 diff --git a/port/common/system_info.cpp b/port/common/system_info.cpp
-index d0a74f0..d6fe4d0 100644
+index d0a74f00..d6fe4d0a 100644
 --- a/port/common/system_info.cpp
 +++ b/port/common/system_info.cpp
 @@ -21,6 +21,9 @@
@@ -80,7 +80,7 @@ index d0a74f0..d6fe4d0 100644
      return 0;
  #endif
 diff --git a/port/game/common/frontend.cpp b/port/game/common/frontend.cpp
-index bc87722..fb59fcd 100644
+index bc87722d..fb59fcd0 100644
 --- a/port/game/common/frontend.cpp
 +++ b/port/game/common/frontend.cpp
 @@ -651,7 +651,7 @@ bool start_sdl(const std::string& game_id, std::string& error) {
@@ -93,7 +93,7 @@ index bc87722..fb59fcd 100644
      subsystems |= platform::kAudio;
  #endif
 diff --git a/port/game/common/mod_library.cpp b/port/game/common/mod_library.cpp
-index 3070088..4026f39 100644
+index 3070088f..4026f394 100644
 --- a/port/game/common/mod_library.cpp
 +++ b/port/game/common/mod_library.cpp
 @@ -17,9 +17,9 @@
@@ -109,7 +109,7 @@ index 3070088..4026f39 100644
  #include <sys/vfs.h>
  #endif
 diff --git a/port/game/common/program/game_copy.cpp b/port/game/common/program/game_copy.cpp
-index 03ffc24..5b20018 100644
+index 03ffc24d..5b200180 100644
 --- a/port/game/common/program/game_copy.cpp
 +++ b/port/game/common/program/game_copy.cpp
 @@ -36,6 +36,8 @@
@@ -122,7 +122,7 @@ index 03ffc24..5b20018 100644
  
  #if defined(_WIN32)
 diff --git a/port/game/common/program/sound.cpp b/port/game/common/program/sound.cpp
-index 96054a9..c206e5a 100644
+index 96054a9a..c206e5a5 100644
 --- a/port/game/common/program/sound.cpp
 +++ b/port/game/common/program/sound.cpp
 @@ -503,7 +503,7 @@ void open_output(taunter::Timeline& timeline) {
@@ -135,7 +135,7 @@ index 96054a9..c206e5a 100644
  #else
      parts.device = taunter::make_miniaudio_device(plays_to_nobody());
 diff --git a/port/platform/gpu_driver.cpp b/port/platform/gpu_driver.cpp
-index 52b035e..56c2928 100644
+index 52b035e9..56c2928c 100644
 --- a/port/platform/gpu_driver.cpp
 +++ b/port/platform/gpu_driver.cpp
 @@ -8,6 +8,11 @@
@@ -162,8 +162,64 @@ index 52b035e..56c2928 100644
  }
  
  }  // namespace openrac::platform
+diff --git a/port/polaris/enhanced/fsr3/prepare_sdk.py b/port/polaris/enhanced/fsr3/prepare_sdk.py
+index 9c40f0e4..3b64e572 100644
+--- a/port/polaris/enhanced/fsr3/prepare_sdk.py
++++ b/port/polaris/enhanced/fsr3/prepare_sdk.py
+@@ -61,6 +61,29 @@ def core_float16_support(backend):
+     deviceCapabilities->fp16Supported = openracCore12.shaderFloat16 != VK_FALSE;''')
+ 
+ 
++def plain_wide_names(backend):
++    """Widen the SDK's ASCII names a character at a time, without the C++ library's converter.
++
++    The SDK matches a shader's resources by wide name. On the PS5 wchar_t has two bytes, while its
++    C++ library's codecvt_utf8<wchar_t> writes four: every name ended after its first letter,
++    nothing matched, and the upscaler could not start.
++    """
++    converter = '    std::wstring_convert<std::codecvt_utf8<wchar_t>, wchar_t> converter;\n'
++    widen = '    wcscpy_s(outputBuffer, outputLen, converter.from_bytes(inputName).c_str());\n'
++    narrow = '    strcpy_s(outputBuffer, outputLen, converter.to_bytes(inputName).c_str());\n'
++    if any(backend.count(converter + line) != 1 for line in (widen, narrow)):
++        raise ValueError('the pinned SDK name conversion is not the expected one')
++    # As the bounded copies did: a name with no room for its end stays empty.
++    for line, cast in ((widen, 'wchar_t)(unsigned char'), (narrow, 'char')):
++        backend = backend.replace(converter + line, f'''    size_t length = 0;
++    while (inputName[length])
++        ++length;
++    for (size_t i = 0; length < outputLen && i < length; ++i)
++        outputBuffer[i] = ({cast})inputName[i];
++''')
++    return backend
++
++
+ def history_filter(text):
+     """Keep the half samples, but normalize each four-tap sum at full precision.
+     Rounding the weights and their sum to half biases the next frame's history.
+@@ -162,6 +185,7 @@ uint32_t findMemoryTypeIndex(VkPhysicalDevice device, VkMemoryRequirements requi
+     backend = backend[:start] + replacement + backend[end:]
+     backend = align_scratch(backend)
+     backend = core_float16_support(backend)
++    backend = plain_wide_names(backend)
+     # The temporal-only build has no frame-generation swapchain implementation.
+     backend = backend.replace(
+         'backendInterface->fpSwapChainConfigureFrameGeneration = ffxSetFrameGenerationConfigToSwapchainVK;',
+diff --git a/port/polaris/enhanced/fsr3/sdk_context.cpp b/port/polaris/enhanced/fsr3/sdk_context.cpp
+index f2f6253a..a60f2d3d 100644
+--- a/port/polaris/enhanced/fsr3/sdk_context.cpp
++++ b/port/polaris/enhanced/fsr3/sdk_context.cpp
+@@ -90,7 +90,8 @@ struct SdkContext::State {
+         VkDeviceContext native{device.device, device.physical, device.device_proc};
+         const auto bytes = ffxGetScratchMemorySizeVK(device.physical, 1);
+ 
+-        scratch.resize(bytes);
++        // Cleared: the SDK refuses memory that a context which failed to start still counts in.
++        scratch.assign(bytes, std::byte{});
+         FfxFsr3UpscalerContextDescription description{};
+ 
+         description.flags = FFX_FSR3UPSCALER_ENABLE_DEPTH_INVERTED;
 diff --git a/port/runtime/memory.cpp b/port/runtime/memory.cpp
-index 837b51f..e86d5ee 100644
+index 837b51f2..e86d5ee0 100644
 --- a/port/runtime/memory.cpp
 +++ b/port/runtime/memory.cpp
 @@ -38,6 +38,9 @@
