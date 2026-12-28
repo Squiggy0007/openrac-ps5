@@ -13,7 +13,7 @@ Size Matters is locked, as in OpenRAC: press Triangle five times quickly in the 
 ## Updates
 
 The launcher looks for a newer version when it starts and installs it from Settings, Updates. *Stable* gets the builds that were played and found good, *Latest* every build.
-Each finished build of `main` becomes a release (`.github/publish.sh`); the workflow *Stable* makes one of them the stable one. The first version is installed by hand, from the releases.
+Each finished build of `main` joins the release *latest* (`.github/publish.sh`); the workflow *Stable* makes a played one a release of its own, such as v1.26. The first version is installed by hand, from there.
 
 ## Artwork
 

@@ -6,6 +6,16 @@ HERE="$(cd "$(dirname "$0")" && pwd)"; O="$1"; OUT="$2"; L="$3"; T="$4"; shift 4
 ID="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["titleId"])' "$HERE/sce_sys/param.json")"; V="$(cat "$HERE/VERSION")"
 APP="$OUT/$ID"; rm -rf "$APP"; mkdir -p "$APP/sce_sys" "$APP/sce_module"
 cp "$L" "$APP/eboot.bin"; cp "$L.ps5/libc.prx" "$APP/sce_module/"; cp "$HERE/sce_sys/"{param.json,icon0.png} "$APP/sce_sys/"
+# 26 is 01.026.000, 26.151 is 01.026.151: consoles and stores see by it that a copy is older.
+python3 - "$APP/sce_sys/param.json" "$V" <<'PY'
+import re, sys
+path, build = sys.argv[1:]
+n, _, m = build.partition(".")
+text = open(path).read()
+new = re.sub(r'("contentVersion": )"[^"]*"', lambda k: f'{k[1]}"01.{int(n):03}.{int(m or 0) % 1000:03}"', text)
+assert new.count('"contentVersion"') == 1
+open(path, "w").write(new)
+PY
 for g in "$@"; do cp "$g" "$APP/$(basename "$g").bin"; done
 cp -r "$T" "$APP/tools"; mkdir -p "$APP/launcher"; cp -r "$HERE/../launcher/assets/." "$APP/launcher/"
 # The games' pictures, from OpenRAC's own launcher (its THIRD_PARTY_NOTICES.md: the art is Sony's and the studios'). As OpenRAC does for
@@ -42,6 +52,6 @@ import hashlib, json, os, sys
 info = json.load(open(sys.argv[1])); z = sys.argv[2]; h = hashlib.sha256()
 with open(z, "rb") as f:
     while part := f.read(1 << 22): h.update(part)
-info |= {"url": f"https://github.com/Squiggy0007/openrac-ps5/releases/download/build-{info['build']}/{os.path.basename(z)}", "size": os.path.getsize(z), "sha256": h.hexdigest()}
+info |= {"source": os.environ.get("GITHUB_SHA", ""), "url": f"https://github.com/Squiggy0007/openrac-ps5/releases/download/latest/{os.path.basename(z)}", "size": os.path.getsize(z), "sha256": h.hexdigest()}
 json.dump(info, open(sys.argv[3], "w"), indent=1)
 PY
