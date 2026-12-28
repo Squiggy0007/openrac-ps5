@@ -143,6 +143,18 @@ void Jobs::line(const char* raw) {
     while (m_lines.size() > 200) m_lines.pop_front();
 }
 
+// times.txt in the player's folder: how long each step took, a line each, the newest last.
+static void note_time(const std::string& what, double seconds, const char* how) {
+    std::FILE* f = std::fopen((std::string(host_data_root()) + "/times.txt").c_str(), "a");
+    if (!f) return;
+    const time_t now = time(nullptr);
+    tm t{};
+    localtime_r(&now, &t);
+    const int s = int(std::lround(seconds));
+    std::fprintf(f, "%04d-%02d-%02d %02d:%02d  %-44s %3d min %02d s  %s\n", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, what.c_str(), s / 60, s % 60, how);
+    std::fclose(f);
+}
+
 void Jobs::run(std::vector<Step> steps) {
     int status = 0;
     std::string error;
@@ -158,6 +170,7 @@ void Jobs::run(std::vector<Step> steps) {
             m_first_done = -1;
             m_id = s.id;
         }
+        const double began = now_seconds();
         host_log(("== " + s.id + (s.baker ? "" : " " + s.script)).c_str());
         std::atomic<bool> over{false};
         std::thread watch;
@@ -174,6 +187,7 @@ void Jobs::run(std::vector<Step> steps) {
         for (const std::string& a : s.args) argv.push_back(a.c_str());
         const auto each = [](void* self, const char* text) { static_cast<Jobs*>(self)->line(text); };
         status = s.baker ? host_run_baker(int(argv.size()), argv.data(), each, this, &m_cancel) : host_run_python(s.script.c_str(), int(argv.size()), argv.data(), each, this, &m_cancel);
+        note_time(m_view.version + "  " + s.phase, now_seconds() - began, m_cancel ? "stopped" : status ? "failed" : "done");
         over = true;
         if (watch.joinable()) watch.join();
         // What a stopped or broken step had copied: up to a whole disc, and nothing reads it.
