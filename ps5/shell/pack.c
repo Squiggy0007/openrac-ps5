@@ -124,7 +124,7 @@ static node *find(const char *path) { for (node *n = g_hash[hash_of(path)]; n; n
 static node *add(const char *path, node *parent, int dir, mount *in)
 {
     node *n = calloc(1, sizeof *n);
-    if (!n || !(n->path = strdup(path))) { free(n); return NULL; }
+    if (!n || !(n->path = strdup(path))) { free(n); errno = ENOMEM; return NULL; }     /* the console's malloc does not say it */
     const uint32_t h = hash_of(path);
     n->dir = (uint8_t)dir; n->in = in; n->number = g_number++; n->when = in ? in->when : time(NULL);
     n->same = g_hash[h]; g_hash[h] = n;

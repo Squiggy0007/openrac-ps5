@@ -132,8 +132,11 @@ def watched(function, *args):
 
 def level_pool(jobs, _script=None):
     import threading
-    from concurrent.futures import InterpreterPoolExecutor
+    from concurrent.futures import InterpreterPoolExecutor, ThreadPoolExecutor
     threading.stack_size(32 << 20)
+    # Deadlocked's 50 levels are the largest: with 13 at once the memory was gone after 31 of them.
+    if any("/rac4/" in a for a in sys.argv):
+        jobs = min(jobs, 8)
 
     over = threading.Event()
 
@@ -144,9 +147,14 @@ def level_pool(jobs, _script=None):
                 last = n
                 print(f"openrac-files: {n}", flush=True)
 
-    class Levels(InterpreterPoolExecutor):
+    # An interpreter of its own for each level: one that goes on to the next keeps memory of the last.
+    def alone(function, *args):
+        with InterpreterPoolExecutor(1, initializer=prepare) as one:
+            return one.submit(watched, function, *args).result()
+
+    class Levels(ThreadPoolExecutor):
         def submit(self, function, /, *args):
-            return super().submit(watched, function, *args)
+            return super().submit(alone, function, *args)
 
         def shutdown(self, *args, **kwargs):
             super().shutdown(*args, **kwargs)
@@ -154,7 +162,7 @@ def level_pool(jobs, _script=None):
 
     threading.Thread(target=tell).start()
 
-    return Levels(jobs, initializer=prepare)
+    return Levels(jobs)
 
 
 def patch_files():
