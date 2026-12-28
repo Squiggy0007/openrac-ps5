@@ -218,6 +218,102 @@ index f2f6253a..a60f2d3d 100644
          FfxFsr3UpscalerContextDescription description{};
  
          description.flags = FFX_FSR3UPSCALER_ENABLE_DEPTH_INVERTED;
+diff --git a/port/polaris/enhanced/lighting/spatial_link_tiles.cpp b/port/polaris/enhanced/lighting/spatial_link_tiles.cpp
+index c057bbd7..70286391 100644
+--- a/port/polaris/enhanced/lighting/spatial_link_tiles.cpp
++++ b/port/polaris/enhanced/lighting/spatial_link_tiles.cpp
+@@ -39,6 +39,41 @@ constexpr unsigned kPagesPerWindow = kWindowBytes / kPageBytes;
+ constexpr unsigned kWindowsPerSegment = 128;
+ constexpr unsigned kSegmentBytes = kWindowBytes * kWindowsPerSegment;
+ 
++// The PS5 gives an app no temporary file and maps none it can write: there a segment is memory of
++// its own, which the graph's budget (512 MiB) keeps to a few hundred MiB.
++#ifdef __PROSPERO__
++#define OPENRAC_SCRATCH_IN_MEMORY 1
++#endif
++
++#ifdef OPENRAC_SCRATCH_IN_MEMORY
++class ScratchMapping {
++public:
++    ScratchMapping()
++        : m_memory(
++              mmap(nullptr, kSegmentBytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)
++          ) {
++        // No memory is an error.
++        if (m_memory == MAP_FAILED) {
++            throw std::runtime_error("cannot allocate watershed tile scratch storage");
++        }
++    }
++
++    ~ScratchMapping() { munmap(m_memory, kSegmentBytes); }
++
++    ScratchMapping(const ScratchMapping&) = delete;
++    ScratchMapping& operator=(const ScratchMapping&) = delete;
++
++    [[nodiscard]] char* map(unsigned window) const {
++        return static_cast<char*>(m_memory) + std::size_t{window} * kWindowBytes;
++    }
++
++    // The windows stay with their segment.
++    static void unmap(char*) {}
++
++private:
++    void* m_memory;
++};
++#else
+ #ifndef _WIN32
+ bool reserve_scratch_file(std::FILE* file) {
+ #if defined(__linux__) && !defined(__ANDROID__)
+@@ -171,6 +206,7 @@ private:
+     std::FILE* m_file = nullptr;
+ #endif
+ };
++#endif
+ 
+ }  // namespace
+ 
+diff --git a/port/polaris/enhanced/tools/baker/sources/activation.cpp b/port/polaris/enhanced/tools/baker/sources/activation.cpp
+index fc0d6ba3..471f38f9 100644
+--- a/port/polaris/enhanced/tools/baker/sources/activation.cpp
++++ b/port/polaris/enhanced/tools/baker/sources/activation.cpp
+@@ -913,9 +913,9 @@ int highest_level(std::string_view game) {
+         return 74;
+     }
+ 
+-    // Up Your Arsenal's levels go to 53.
++    // Up Your Arsenal's go to 55 on the US disc, whose last two are split-screen copies.
+     if (game == "rac3") {
+-        return 53;
++        return 55;
+     }
+ 
+     // Going Commando's go to 30, the first game's to 18.
+diff --git a/port/polaris/enhanced/tools/baker/sources/activation.h b/port/polaris/enhanced/tools/baker/sources/activation.h
+index 97a3a362..104e2c09 100644
+--- a/port/polaris/enhanced/tools/baker/sources/activation.h
++++ b/port/polaris/enhanced/tools/baker/sources/activation.h
+@@ -27,7 +27,7 @@ bool bake_identity_supported(std::string_view game, std::string_view version);
+ bool bake_identity_supported(std::string_view game_version);
+ 
+ // The highest level number of `game` (a manifest's "game"): 18 for Ratchet & Clank, 30 for Going
+-// Commando, 53 for Up Your Arsenal (its multiplayer maps).
++// Commando, 55 for Up Your Arsenal (its multiplayer maps).
+ int highest_level(std::string_view game);
+ 
+ // The lighting inputs a bake is made for; the runtime checks a bake against them.
+diff --git a/port/polaris/enhanced/tools/baker/sources/interior_stage.cpp b/port/polaris/enhanced/tools/baker/sources/interior_stage.cpp
+index 44d5b90c..94a51886 100644
+--- a/port/polaris/enhanced/tools/baker/sources/interior_stage.cpp
++++ b/port/polaris/enhanced/tools/baker/sources/interior_stage.cpp
+@@ -31,7 +31,7 @@ void validate_identity(const json::Value& data) {
+         throw std::runtime_error("unsupported inference input");
+     }
+ 
+-    // Level IDs span 0-18 (RAC1), 0-30 (RAC2), 0-53 (RAC3) or 0-74 (RAC4) and the source identity is a
++    // Level IDs span 0-18 (RAC1), 0-30 (RAC2), 0-55 (RAC3) or 0-74 (RAC4) and the source identity is a
+     // 64-character SHA-256 digest.
+     const auto& game = data["game"].string();
+ 
 diff --git a/port/runtime/memory.cpp b/port/runtime/memory.cpp
 index 837b51f2..e86d5ee0 100644
 --- a/port/runtime/memory.cpp
