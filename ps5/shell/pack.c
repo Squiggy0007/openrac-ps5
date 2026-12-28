@@ -75,8 +75,10 @@ static folder *g_folders;
 static _Atomic int g_folder_n;
 #define NEAR ((size_t)1 << 20)
 
-static void hold(void) { pthread_mutex_lock(&g_lock); }
-static void let(void) { pthread_mutex_unlock(&g_lock); }
+/* The kit's own opendir and access use open and stat, which come back here: from the thread that holds the lock they are for the system. */
+static _Atomic(pthread_t) g_holder;
+static void hold(void) { pthread_mutex_lock(&g_lock); g_holder = pthread_self(); }
+static void let(void) { g_holder = (pthread_t)0; pthread_mutex_unlock(&g_lock); }
 
 /* PATH without doubled or last slashes, "." and "..": 0 when it is not from the top or too long */
 static int tidy(const char *path, char *out)
@@ -134,7 +136,7 @@ static void root_drop(const char *path) { for (int i = 0; i < ROOTS; i++) if (g_
 static int maybe(const char *path)
 {
     char p[1100];
-    if (!g_any || !tidy(path, p)) return 0;
+    if (!g_any || g_holder == pthread_self() || !tidy(path, p)) return 0;
     for (int i = 0; i < ROOTS; i++) { const int n = g_root[i].len; if (n && !strncmp(p, g_root[i].path, (size_t)n)) return 1; }
     return 0;
 }
