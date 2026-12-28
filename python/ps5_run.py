@@ -51,11 +51,53 @@ def prepare():
     concurrent.futures.ProcessPoolExecutor = ProcessPoolExecutor
 
 
+def watched(function, *args):
+    """FUNCTION(*ARGS) in a level's interpreter: stopped when the player stops it, and where it is said when it takes long."""
+    import os       # here: the other interpreter gets this function without its file
+    import threading
+    import time
+    import _ps5host
+    began = time.monotonic()
+    me = threading.get_ident()
+    over = threading.Event()
+    what = f"{function.__name__} {next((a for a in args if isinstance(a, int)), '')}".strip()
+    if args[1:] and isinstance(args[1], dict) and "id" in args[1]:
+        what = f"{function.__name__} {args[1]['id']}"
+
+    def watch():
+        said = 0
+        while not over.wait(0.5):
+            if _ps5host.cancelled():
+                _ps5host.interrupt(me)
+                over.wait(1)
+            elif time.monotonic() - began > 60 * (said + 1) and said < 10:
+                said += 1
+                frame, where = _ps5host.frame(me), []
+                while frame and len(where) < 8:
+                    where.append(f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno} {frame.f_code.co_name}")
+                    frame = frame.f_back
+                print(f"  slow: {what}, {time.monotonic() - began:.0f} s: " + " < ".join(where), flush=True)
+
+    watcher = threading.Thread(target=watch)
+    watcher.start()
+    try:
+        return function(*args)
+    finally:
+        over.set()
+        watcher.join()
+        print(f"  {what}: {time.monotonic() - began:.1f} s", flush=True)
+
+
 def level_pool(jobs, _script=None):
     import threading
     from concurrent.futures import InterpreterPoolExecutor
     threading.stack_size(32 << 20)
-    return InterpreterPoolExecutor(jobs, initializer=prepare)
+
+    class Levels(InterpreterPoolExecutor):
+        def submit(self, function, /, *args):
+            return super().submit(watched, function, *args)
+
+    return Levels(jobs, initializer=prepare)
 
 
 def patch_files():
@@ -74,7 +116,7 @@ def patch_files():
     import time
     from openrac_common import disc_files
     memory = memoryview(bytearray(disc_files.COPY_BLOCK))
-    spent = {"read": 0.0, "write": 0.0, "files": 0.0, "bytes": 0, "count": 0, "said": 0}
+    spent = {"read": 0.0, "write": 0.0, "files": 0.0, "bytes": 0, "count": 0, "said": 0, "shown": 0.0}
 
     def copy_range(src, offset, size, dest):
         clock = time.monotonic
@@ -99,6 +141,9 @@ def patch_files():
                 left -= n
         spent["bytes"] += size
         spent["count"] += 1
+        if clock() - spent["shown"] > 0.5:
+            spent["shown"] = clock()
+            print(f"openrac-copied: {spent['bytes']}", flush=True)
         if spent["bytes"] - spent["said"] >= 1 << 29:
             spent["said"] = spent["bytes"]
             print(f"  copied {spent['bytes'] >> 20} MB in {spent['count']} files: "

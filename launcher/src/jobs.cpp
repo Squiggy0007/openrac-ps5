@@ -40,18 +40,6 @@ std::string time_left(double seconds) {
     return "about " + std::to_string(m) + (m == 1 ? " minute left" : " minutes left");
 }
 
-std::uint64_t tree_size(const std::string& dir, int depth = 0) {
-    std::uint64_t n = 0;
-    struct stat s;
-    for (const std::string& name : files::list(dir)) {
-        const std::string path = dir + "/" + name;
-        if (lstat(path.c_str(), &s) != 0) continue;
-        if (S_ISDIR(s.st_mode)) n += depth < 8 ? tree_size(path, depth + 1) : 0;
-        else n += std::uint64_t(s.st_size);
-    }
-    return n;
-}
-
 }  // namespace
 
 Jobs::~Jobs() {
@@ -103,6 +91,12 @@ void Jobs::count(double done, double total, const std::string& note) {  // with 
 }
 
 void Jobs::line(const char* raw) {
+    // ps5_run.py: how much of the disc is copied (looking at the thousands of files themselves takes the disk's time)
+    if (constexpr std::string_view copied = "openrac-copied: "; std::strncmp(raw, copied.data(), copied.size()) == 0) {
+        const std::scoped_lock hold(m_lock);
+        if (m_total) { const std::uint64_t n = std::min(std::strtoull(raw + copied.size(), nullptr, 10) + 0ull, m_total + 0ull); count(double(n), double(m_total), size_text(n) + " of " + size_text(m_total)); }
+        return;
+    }
     host_log(raw);
     std::string text = raw;
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
@@ -169,27 +163,15 @@ void Jobs::run(std::vector<Step> steps) {
             m_view.left.clear();
             m_first_done = -1;
             m_id = s.id;
+            m_total = s.grows.empty() ? 0 : s.to;
         }
         const double began = now_seconds();
         host_log(("== " + s.id + (s.baker ? "" : " " + s.script)).c_str());
-        std::atomic<bool> over{false};
-        std::thread watch;
-        if (!s.grows.empty() && s.to) watch = std::thread([&] {
-            for (int tick = 0; !over; tick++) {
-                usleep(100'000);
-                if (tick % 20 != 19) continue;
-                const std::uint64_t n = tree_size(s.grows);
-                const std::scoped_lock hold(m_lock);
-                if (n && !over) count(double(std::min(n, s.to)), double(s.to), size_text(std::min(n, s.to)) + " of " + size_text(s.to));
-            }
-        });
         std::vector<const char*> argv;
         for (const std::string& a : s.args) argv.push_back(a.c_str());
         const auto each = [](void* self, const char* text) { static_cast<Jobs*>(self)->line(text); };
         status = s.baker ? host_run_baker(int(argv.size()), argv.data(), each, this, &m_cancel) : host_run_python(s.script.c_str(), int(argv.size()), argv.data(), each, this, &m_cancel);
         note_time(m_view.version + "  " + s.phase, now_seconds() - began, m_cancel ? "stopped" : status ? "failed" : "done");
-        over = true;
-        if (watch.joinable()) watch.join();
         // What a stopped or broken step had copied: up to a whole disc, and nothing reads it.
         if (std::string why; (status || m_cancel) && !s.grows.empty() && !files::remove_tree(s.grows, why)) host_log(why.c_str());
     }

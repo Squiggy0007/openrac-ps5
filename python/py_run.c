@@ -64,7 +64,30 @@ static PyObject *host_write(PyObject *self, PyObject *arg)
     Py_RETURN_NONE;
 }
 
-static PyMethodDef g_methods[] = {{"write", host_write, METH_O, NULL}, {NULL, NULL, 0, NULL}};
+static PyObject *host_cancelled(PyObject *self, PyObject *none) { (void)self; (void)none; return PyBool_FromLong(g_cancel && *g_cancel); }
+static PyObject *host_interrupt(PyObject *self, PyObject *thread)
+{
+    (void)self;
+    const unsigned long id = PyLong_AsUnsignedLong(thread);
+    if (PyErr_Occurred()) return NULL;
+    return PyLong_FromLong(PyThreadState_SetAsyncExc(id, PyExc_KeyboardInterrupt));
+}
+
+/* The frame a thread of this interpreter is at, or None (sys._current_frames also hands out other interpreters' frames). */
+static PyObject *host_frame(PyObject *self, PyObject *thread)
+{
+    (void)self;
+    const unsigned long id = PyLong_AsUnsignedLong(thread);
+    if (PyErr_Occurred()) return NULL;
+    for (PyThreadState *t = PyInterpreterState_ThreadHead(PyInterpreterState_Get()); t; t = PyThreadState_Next(t)) {
+        if (t->thread_id != id) continue;
+        PyObject *f = (PyObject *)PyThreadState_GetFrame(t);
+        if (f) return f;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyMethodDef g_methods[] = {{"frame", host_frame, METH_O, NULL}, {"write", host_write, METH_O, NULL}, {"cancelled", host_cancelled, METH_NOARGS, NULL}, {"interrupt", host_interrupt, METH_O, NULL}, {NULL, NULL, 0, NULL}};
 static PyModuleDef_Slot g_slots[] = {{Py_mod_multiple_interpreters, Py_MOD_PER_INTERPRETER_GIL_SUPPORTED}, {0, NULL}};
 static struct PyModuleDef g_module = {PyModuleDef_HEAD_INIT, "_ps5host", NULL, 0, g_methods, g_slots, NULL, NULL, NULL};
 static PyObject *init_host(void) { return PyModuleDef_Init(&g_module); }

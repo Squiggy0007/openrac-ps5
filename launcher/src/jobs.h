@@ -51,6 +51,7 @@ private:
     JobView m_view;
     std::deque<std::string> m_lines;
     std::string m_game, m_id;
+    std::uint64_t m_total = 0;  // of the disc, while it is copied
     double m_began = 0, m_first_at = 0, m_first_done = -1;
     std::thread m_thread;
     std::atomic<bool> m_busy{false};

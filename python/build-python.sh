@@ -25,6 +25,8 @@ if "OPENRAC_PS5" not in s:
     assert n == 2, n
     open(sys.argv[1], "w").write(s)
 PY
+# small objects from each interpreter's own store (no lock), its blocks from the app's malloc: plain mmap has little to give
+sed -i 's/^#  elif defined(HAVE_MMAP)$/#  elif defined(HAVE_MMAP) \&\& !defined(OPENRAC_PS5)/' "$SRC/Objects/obmalloc.c"; grep -q 'HAVE_MMAP) && !defined(OPENRAC_PS5)' "$SRC/Objects/obmalloc.c"
 cp "$OUT/configure-ps5" "$SRC/configure-ps5"; chmod +x "$SRC/configure-ps5"
 cat > "$OUT/config.site" <<'S'
 ac_cv_file__dev_ptmx=no
@@ -84,7 +86,7 @@ B="$PS5_PAYLOAD_SDK/bin"; F="-O2 -march=x86-64-v3 -mtune=znver2 -ffunction-secti
 off=(); for m in _ssl _hashlib _ctypes _ctypes_test _curses _curses_panel readline _dbm _gdbm _sqlite3 _tkinter _lzma _bz2 _uuid _zstd _socket _posixshmem _multiprocessing _posixsubprocess \
   syslog grp termios resource fcntl nis ossaudiodev _scproxy _testcapi _testlimitedcapi _testinternalcapi _testbuffer _testimportmultiple _testmultiphase _testsinglephase _testexternalinspection _testclinic _testclinic_limited \
   xxlimited xxlimited_35 xxsubtype _xxtestfuzz _remote_debugging _interpqueues_off; do off+=("py_cv_module_$m=n/a"); done
-[[ -f Makefile ]] || "$SRC/configure-ps5" --srcdir="$SRC" --host=x86_64-unknown-freebsd11 --build=x86_64-pc-linux-gnu --with-build-python="$HOSTPY" --disable-shared --without-ensurepip --without-pymalloc \
+[[ -f Makefile ]] || "$SRC/configure-ps5" --srcdir="$SRC" --host=x86_64-unknown-freebsd11 --build=x86_64-pc-linux-gnu --with-build-python="$HOSTPY" --disable-shared --without-ensurepip --with-pymalloc \
   --disable-test-modules --disable-ipv6 --without-doc-strings --with-libc= --with-libm= CC="$B/prospero-clang" CXX="$B/prospero-clang++" AR="$B/prospero-ar" RANLIB="$B/prospero-ranlib" READELF=llvm-readelf-18 \
   CFLAGS="$F" "${off[@]}" > configure.log 2>&1 || { tail -20 configure.log; exit 1; }
 make -j"${JOBS:-$(nproc)}" libpython3.14.a > make.log 2>&1 || { grep -nE "error:|Error" make.log | head -30; exit 1; }
