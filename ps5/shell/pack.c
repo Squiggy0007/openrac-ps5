@@ -48,7 +48,7 @@ typedef struct node {
     struct node *parent, *child, *next, *same;      /* same: the next with this hash */
     struct mount *in;                   /* whose; NULL: memory */
     uint8_t *data;
-    size_t size, room;
+    size_t size, room, queued;          /* queued: its size when it joined the queue to the disk */
     uint64_t at;                        /* in the pack */
     time_t when;
     uint32_t number, opened, change;     /* change: counts the times it was opened to write */
@@ -176,6 +176,7 @@ static int copy_out(node *n, const char *to);
 static void spill_start(node *top);
 static void spill_end(int keep);
 static void spill_add(node *n);
+static void spill_wait(void);
 static int spill_back(node *n);
 static int spill_fd(void);
 static void spill_gone(void);
@@ -282,7 +283,9 @@ int __wrap_close(int fd)
     free(h->near);
     *h = (handle){0};
     if (!m && n->room > n->size + 4096 && n->opened == 1) { uint8_t *d = realloc(n->data, n->size ? n->size : 1); if (d) { n->data = d; n->room = n->size ? n->size : 1; } }
-    if (!m && n->opened == 1 && !n->gone && (flags & O_ACCMODE) != O_RDONLY) spill_add(n);
+    (void)flags;
+    if (!m && n->opened == 1 && !n->gone) spill_add(n);       /* also after reading: it may have been passed over while it was read */
+    if (!m) spill_wait();
     if (!--n->opened && n->gone) { free(n->data); free(n->path); free(n); }
     if (m && !--m->users && !m->len) { __real_close(m->fd); free(m->root); free(m); }
     let();
@@ -503,7 +506,8 @@ static int write_pack(node *n, const char *dest)
 /* ---- written while it is made: a thread of its own takes the files that were closed, 16 MB at a time, and gives their memory back.
  * A file that another has the bytes of is written once. */
 #define CHUNK ((size_t)16 << 20)
-static struct { int on, fd, stop, bad, running; uint64_t at, saved; pthread_t thread; pthread_cond_t more; node **queue; size_t n, room; } g_spill = {.fd = -1, .more = PTHREAD_COND_INITIALIZER};
+#define WAITING ((uint64_t)1 << 30)
+static struct { int on, fd, stop, bad, running; uint64_t at, saved, said, held; pthread_t thread; pthread_cond_t more, less; node **queue; size_t n, room; } g_spill = {.fd = -1, .more = PTHREAD_COND_INITIALIZER, .less = PTHREAD_COND_INITIALIZER};
 typedef struct { uint64_t a, b, size, at; } known;
 static known *g_known;
 static size_t g_known_n, g_known_room;
@@ -540,20 +544,54 @@ static int below(const node *n, const node *top) { while (n && n != top) n = n->
 static void release(node *n) { if (!--n->opened && n->gone) { free(n->data); free(n->path); free(n); } }
 
 typedef struct { node *n; uint64_t at; uint32_t change; } moved;
+/* A file larger than CHUNK, piece by piece; the lock is held on both ends and for each piece's copy, as its writer may come back to it. */
+static int spill_large(node *n, uint32_t change, uint8_t *b)
+{
+    const uint64_t at = (g_spill.at + 63) & ~(uint64_t)63, size = n->size;
+    static const uint8_t none[64];
+    int bad = 0;
+    if (at > g_spill.at && __real_write(g_spill.fd, none, (size_t)(at - g_spill.at)) != (ssize_t)(at - g_spill.at)) bad = errno ? errno : ENOSPC;
+    g_spill.at = at;
+    for (uint64_t d = 0; d < size && !bad;) {
+        if (n->gone || n->change != change || n->size != size) break;       /* what was written stays, unused */
+        const size_t k = size - d < CHUNK ? (size_t)(size - d) : CHUNK;
+        memcpy(b, n->data + d, k);
+        let();
+        for (size_t w = 0; w < k && !bad;) { const ssize_t r = __real_write(g_spill.fd, b + w, k - w); if (r <= 0) bad = r ? errno : ENOSPC; else w += (size_t)r; }
+        hold();
+        g_spill.at += k; d += k;
+    }
+    if (bad) { g_spill.bad = bad; WHY("writing at %llu MB, on the way: error %d", (unsigned long long)(g_spill.at >> 20), bad); return 0; }
+    if (!n->gone && n->opened == 1 && n->change == change && n->size == size && g_spill.at == at + size) { free(n->data); n->data = NULL; n->room = 0; n->at = at; n->spilt = 1; }
+    return 1;
+}
+/* for the log, each GB: what is still in memory */
+__attribute__((weak)) void host_log(const char *);
+static uint64_t held(const node *n) { uint64_t all = n->dir || n->spilt ? 0 : n->room; for (const node *c = n->child; c; c = c->next) all += held(c); return all; }
+static void spill_say(void)
+{
+    if (!host_log || !g_spill_top || (g_spill.at >> 30 == g_spill.said && !g_spill.bad)) return;
+    char t[200];
+    snprintf(t, sizeof t, "the levels' file: %llu MB written, %llu MB in memory, %zu files wait%s", (unsigned long long)(g_spill.at >> 20), (unsigned long long)(held(g_spill_top) >> 20), g_spill.n, g_spill.bad ? "; the disk takes no more" : "");
+    g_spill.said = g_spill.at >> 30;
+    host_log(t);
+}
 /* with the lock held on both ends; it is let go while the disk works */
 static int spill_some(uint8_t *b)
 {
     size_t used = 0, taken = 0, out = 0;
+    int large = 0;
     moved *m = malloc(sizeof *m * (g_spill.n ? g_spill.n : 1));
     if (!m) return 0;
     const uint64_t place = g_spill.at;
     for (; taken < g_spill.n && out < 20000; taken++) {
+        if (g_spill.queue[taken]->size > CHUNK && out) break;       /* the small ones first */
         node *n = g_spill.queue[taken];
-        n->waiting = 0;
+        n->waiting = 0; g_spill.held -= n->queued;
         if (n->gone || n->spilt || n->opened > 1 || !n->size || !below(n, g_spill_top)) { release(n); continue; }
         const size_t pad = (size_t)(-(place + used) & 63);
-        if (used + pad + n->size > CHUNK && used) { n->waiting = 1; break; }
-        if (n->size > CHUNK) { release(n); continue; }          /* at the end, with the rest */
+        if (used + pad + n->size > CHUNK && used) { n->waiting = 1; g_spill.held += n->queued; break; }
+        if (n->size > CHUNK) { m[0] = (moved){n, place, n->change}; taken++; large = 1; break; }      /* by itself: `used` is 0 here */
         uint64_t x, y;
         digest(n->data, n->size, &x, &y);
         known *k = known_of(x, y, n->size);
@@ -567,6 +605,7 @@ static int spill_some(uint8_t *b)
     }
     memmove(g_spill.queue, g_spill.queue + taken, (g_spill.n - taken) * sizeof *g_spill.queue);
     g_spill.n -= taken;
+    if (large) { const int ok = spill_large(m[0].n, m[0].change, b); release(m[0].n); free(m); spill_say(); return ok; }
     g_spill.at += used;
     let();
     int bad = 0;
@@ -579,6 +618,7 @@ static int spill_some(uint8_t *b)
         release(n);
     }
     free(m);
+    spill_say();
     return taken > 0 && !bad;
 }
 static void *spill_thread(void *unused)
@@ -590,21 +630,34 @@ static void *spill_thread(void *unused)
         size_t bytes = 0;
         for (size_t i = 0; i < g_spill.n && bytes < CHUNK; i++) bytes += g_spill.queue[i]->size;
         if (g_spill.stop && !g_spill.n) break;
-        if (bytes >= CHUNK || g_spill.stop) { spill_some(b); continue; }
+        if (bytes >= CHUNK || g_spill.stop) { spill_some(b); if (g_spill.held < WAITING) pthread_cond_broadcast(&g_spill.less); continue; }
         g_holder = (pthread_t)0;
         pthread_cond_wait(&g_spill.more, &g_lock);
         g_holder = pthread_self();
     }
+    if (!b) g_spill.bad = ENOMEM;
+    g_spill.held = 0;
+    pthread_cond_broadcast(&g_spill.less);
     let();
     free(b);
     return NULL;
+}
+/* The makers wait while this much is on its way to the disk. The lock is held. */
+static void spill_wait(void)
+{
+    while (g_spill.on && !g_spill.bad && !g_spill.stop && g_spill.held >= WAITING) {
+        pthread_cond_signal(&g_spill.more);
+        g_holder = (pthread_t)0;
+        pthread_cond_wait(&g_spill.less, &g_lock);
+        g_holder = pthread_self();
+    }
 }
 static void spill_add(node *n)         /* closed after writing */
 {
     if (!g_spill.on || g_spill.bad || n->waiting || n->spilt || !n->size || !below(n, g_spill_top)) return;
     if (g_spill.n == g_spill.room) { const size_t room = g_spill.room ? g_spill.room * 2 : 4096; node **q = realloc(g_spill.queue, room * sizeof *q); if (!q) return; g_spill.queue = q; g_spill.room = room; }
     g_spill.queue[g_spill.n++] = n;
-    n->waiting = 1;
+    n->waiting = 1; n->queued = n->size; g_spill.held += n->queued;
     n->opened++;        /* the queue's hold on it */
     if (g_spill.n % 16 == 0 || n->size > (1 << 20)) pthread_cond_signal(&g_spill.more);
 }
@@ -627,7 +680,7 @@ static void spill_start(node *top)      /* the lock is held */
     if (fd < 0) return;
     if (__real_write(fd, "ORPACK1\n", 8) != 8) { __real_close(fd); __real_unlink(p); return; }
     snprintf(g_written_path, sizeof g_written_path, "%s", p);
-    g_spill.fd = fd; g_spill.at = 8; g_spill.saved = 0; g_spill.stop = 0; g_spill.bad = 0; g_spill.n = 0;
+    g_spill.fd = fd; g_spill.at = 8; g_spill.saved = 0; g_spill.said = 0; g_spill.stop = 0; g_spill.bad = 0; g_spill.n = 0; g_spill.held = 0;
     pthread_attr_t a;
     pthread_attr_init(&a);
     pthread_attr_setstacksize(&a, 4u << 20);
