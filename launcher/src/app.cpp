@@ -42,6 +42,7 @@ constexpr const char* kNext = "M10 6l6 6-6 6";
 constexpr const char* kArrow = "M14 6l-6 6 6 6";
 constexpr const char* kWarn = "M12 4l9 16H3zM12 10v4.5M12 17.2v.3";
 constexpr const char* kInfo = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.6v.3";
+constexpr const char* kDownload = "M12 4v11M7.5 11L12 15.5 16.5 11M5 19.5h14";
 constexpr const char* kRefresh = "M20 11a8 8 0 0 0-14.7-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.7 4.3l1.3-1.8M20 20v-4.5h-4.5";
 constexpr const char* kMore = "M5 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM19 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z";
 constexpr const char* kTrash = "M4 7h16M9 7V4.5h6V7M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5";
@@ -70,6 +71,9 @@ App::App(Library& library, Canvas& canvas) : m_library(library), c(canvas), m_im
     const std::string last = ini::read_value(files::read(library.paths().data + "/launcher/launcher.ini").value_or(""), "game").value_or("");
     for (std::size_t i = 0; i < library.games().size(); i++) if (library.games()[i].id == last) m_game = int(i);
     refresh();
+    m_here = update::here(library.paths());
+    m_channel = update::channel(library.paths());
+    if (m_channel != "off") look_for_update(false);
     // Levels that stopped or failed runs left (extract.py names their folders .VERSION-...): removed bit by bit beside
     // everything else, as the console takes minutes for their thousands of files. Listed now, before a job makes its own.
     std::vector<std::string> left;
@@ -77,6 +81,17 @@ App::App(Library& library, Canvas& canvas) : m_library(library), c(canvas), m_im
         for (const char* in : {"/port", "/iso_data"}) {
             const std::string port = library.paths().game_data(g.id) + in;
             for (const std::string& name : files::list(port)) if (name.size() > 2 && name[0] == '.' && name.find('-') != std::string::npos && name.compare(0, 11, ".in-memory-") != 0) left.push_back(port + "/" + name);
+        }
+    }
+    // What the last update moved aside (ps5_update.py).
+    {
+        Json param;
+        std::string error, places = host_app_places();
+        const std::string title = Json::parse(files::read(library.paths().app + "/sce_sys/param.json").value_or(""), param, error) ? param["titleId"].str() : "";
+        for (std::size_t from = 0; !title.empty() && from < places.size();) {
+            const std::size_t to = std::min(places.find('\n', from), places.size());
+            if (const std::string spare = places.substr(from, to - from) + "/" + title + "/.update"; files::is_dir(spare)) left.push_back(spare);
+            from = to + 1;
         }
     }
     if (!left.empty()) m_sweeper = std::thread([this, left = std::move(left)] {
@@ -95,6 +110,7 @@ App::App(Library& library, Canvas& canvas) : m_library(library), c(canvas), m_im
 
 App::~App() {
     m_leaving = true;
+    if (m_checker.joinable()) m_checker.join();
     if (m_sweeper.joinable()) m_sweeper.join();
 }
 
@@ -220,6 +236,75 @@ GameState App::state_of(const Game& g) const {
     s.status = !s.crash.empty() ? "Crashed last time" : !s.warning.empty() ? "Early and unstable" : "Ready to play";
     s.tone = s.crash.empty() && s.warning.empty() ? T::Ok : T::Warn;
     return s;
+}
+
+// ---- updates
+
+void App::look_for_update(bool asked) {
+    m_update_asked = asked;
+    if (m_checking || m_jobs.busy() || m_here.build.empty()) return;
+    if (m_checker.joinable()) m_checker.join();
+    m_checking = 1;
+    m_checker = std::thread([this, channel = m_channel == "off" ? std::string("stable") : m_channel] {
+        m_checked = update::newest(m_library.paths(), channel, [this] { return !m_leaving; }, m_checked_error);
+        host_log(("updates, " + channel + ": " + (m_checked.build.empty() ? m_checked_error.empty() ? "nothing published" : m_checked_error : "build " + m_checked.build)).c_str());
+        m_checking = 2;
+    });
+}
+
+void App::get_update() {
+    if (m_jobs.busy()) { toast("Wait until \"" + m_jobs.view().title + "\" is done, or stop it.", true); return; }
+    const update::Release r = m_new;
+    std::string words = "OpenRAC " + r.openrac + ", " + size_text(r.size) + " to download. Your games, levels, lighting, saves and settings stay as they are.";
+    if (!r.notes.empty()) words += "\n";
+    for (const std::string& n : r.notes) words += "\n\xe2\x80\xa2 " + n;
+    ask("Update to build " + r.build, words, {{"Update", [this, r] {
+        const Paths paths = m_library.paths();
+        const std::uint64_t free = host_free_space(paths.data.c_str());
+        if (free && free < r.size * 3) { toast("The update needs about " + size_text(r.size * 3) + " free.", true); return; }
+        const std::string zip = paths.data + "/launcher/update.zip";
+        Step get{"update-get", "Downloading build " + r.build};
+        get.to = r.size;
+        get.own = [paths, r, zip](const auto& line, const auto& go_on) {
+            std::string error;
+            double last = 0;
+            const auto at = [&](std::uint64_t n) { const double now = double(SDL_GetTicks()) / 1000; if (now - last > .25) { last = now; line("openrac-copied: " + std::to_string(n)); } };
+            if (update::download(paths, r, zip, go_on, at, error)) { line("downloaded and checked"); return 0; }
+            line("error 7000: " + error);
+            return 1;
+        };
+        Step put{"update-put", "Unpacking and checking"};
+        put.script = "python/ps5_update.py";
+        Json param;
+        std::string error;
+        const std::string title = Json::parse(files::read(paths.app + "/sce_sys/param.json").value_or(""), param, error) ? param["titleId"].str("PPSA94793") : "PPSA94793";
+        put.args = {zip, paths.app, title};
+        std::string places = host_app_places();
+        for (std::size_t from = 0; from < places.size();) { const std::size_t to = std::min(places.find('\n', from), places.size()); put.args.push_back(places.substr(from, to - from)); from = to + 1; }
+        Version app;
+        app.game = app.key = "app";
+        m_details = false;
+        m_jobs.start("update", app, "Update to build " + r.build, {std::move(get), std::move(put)});
+        go(Page::Settings);
+    }, true}, {"Not now", [] {}}});
+}
+
+// OpenRAC's unlock.ts: five clicks on the logo. A controller has none: five quick presses of Triangle.
+void App::unlock_games() {
+    m_found_clicks = m_now - m_found_at <= 1 ? m_found_clicks + 1 : 1;
+    m_found_at = m_now;
+    if (m_found_clicks < 5) return;
+    m_found_clicks = 0;
+    Strings ids = unlocked(m_library.paths()), titles;
+    for (const Game& g : m_library.games()) if (std::any_of(g.versions.begin(), g.versions.end(), [](const Version& v) { return v.locked; })) { ids.push_back(g.id); titles.push_back(g.title); }
+    if (titles.empty()) return;
+    if (m_jobs.busy()) { toast("Wait until \"" + m_jobs.view().title + "\" is done, or stop it.", true); return; }
+    std::string all, error;
+    for (const std::string& id : ids) if (!id.empty()) all += (all.empty() ? "" : ",") + id;
+    const std::string path = m_library.paths().data + "/launcher/launcher.ini";
+    if (!files::write_whole(path, ini::with_value(files::read(path).value_or(""), "games_unlocked", all), error) || !m_library.load(error)) { toast(error, true); return; }
+    refresh();
+    toast("You found it: " + titles.front() + " is unlocked.");
 }
 
 // ---- doing
@@ -378,7 +463,17 @@ void App::ended() {
     const JobView j = m_jobs.view();
     const bool good = j.state == JobView::State::Done;
     refresh();
-    if (j.kind == "bake") {
+    if (j.kind == "update") {
+        if (good) {
+            m_replaced = true;
+            ask("The update is ready", "OpenRAC starts again with the new version.", {{"Restart now", [this] {
+                const int e = host_restart();
+                char t[90];
+                std::snprintf(t, sizeof t, "Close OpenRAC and open it again (0x%08x).", unsigned(e));
+                toast(t, true);
+            }, true}});
+        }
+    } else if (j.kind == "bake") {
         const bool wanted = m_better == j.version;
         m_better.clear();
         // Classic stays unless every level's lighting is ready (PluginsPanel.svelte, bakeEnded).
@@ -532,6 +627,7 @@ void App::key(Key k) {
             if (m_zone == 0 && !m_dialog) { move(Key::Right); if (m_page == Page::Games && m_zone == 1) m_focus[focus_key(1)] = "main"; break; }
             if (const Item* i = focused(); i && i->ok) { const auto run = i->ok; run(); }
             break;
+        case Key::Triangle: if (!m_dialog) unlock_games(); break;
         case Key::Square:
             if (const Item* i = focused(); i && i->square) { const auto run = i->square; run(); }
             break;
@@ -682,7 +778,12 @@ void App::header() {
         x += w[i] + 8;
     }
     shoulder(x + 16, "R1");
-    if (m_free) c.text(Font::Regular, 22, kRight, 52, size_text(m_free) + " free", kDim, Align::Right);
+    if (m_update_known && !m_new.build.empty()) {
+        const float cw = c.width(Font::SemiBold, 21, "Update available") + 72;
+        c.round(kRight - cw, 30, cw, 44, 22, kAmber.alpha(.16f));
+        c.icon(kDownload, kRight - cw + 16, 39, 26, kGold, 24, 2);
+        c.text(Font::SemiBold, 21, kRight - 20, 52, "Update available", kGold, Align::Right);
+    } else if (m_free) c.text(Font::Regular, 22, kRight, 52, size_text(m_free) + " free", kDim, Align::Right);
     c.rect(0, kHeader - 1, Canvas::kWidth, 1, kLine);
 }
 
@@ -1135,6 +1236,42 @@ void App::settings_page() {
     head(x, y, "Settings", "");
     y += 6;
     {
+        const JobView j = m_jobs.view();
+        const bool runs = j.kind == "update" && j.state == JobView::State::Running;
+        const bool any = !m_new.build.empty();
+        if (j.kind == "update" && j.state == JobView::State::Failed) y += notice(x, y, w, "The update did not finish. " + (j.error.empty() ? "" : std::string(1, char(std::toupper((unsigned char)j.error[0]))) + j.error.substr(1)), true) + 24;
+        if (runs) {
+            y += job_strip(x, y, w, j) + 16;
+            if (!j.final) { button("stop", x, y, "Stop", kX, [this] { m_jobs.stop(); }, 0, 58); y += 58; }
+            y += 28;
+        } else {
+            const float h = 236;
+            panel(x, y, w, h);
+            c.icon(kDownload, x + 30, y + 24, 34, kAmber);
+            c.text(Font::SemiBold, 27, x + 80, y + 41, "Updates", kText);
+            const auto day = [](const std::string& iso) { int a, b, d; char t[40] = {}; if (std::sscanf(iso.c_str(), "%d-%d-%d", &a, &b, &d) == 3) std::snprintf(t, sizeof t, " \xc2\xb7 %d/%d/%d", b, d, a); return std::string(t); };
+            c.text(Font::Regular, 22, x + w - 30, y + 41, m_here.build.empty() ? "" : "Build " + m_here.build + " \xc2\xb7 OpenRAC " + m_here.openrac + day(m_here.date), kSoft, Align::Right);
+            const std::string said = m_replaced ? "The update is in place. Close OpenRAC and open it again." : m_checking ? "Checking\xe2\x80\xa6" : any ? "Build " + m_new.build + " is available" + day(m_new.date) + ", with OpenRAC " + m_new.openrac + "."
+                : !m_update_error.empty() ? "The last check did not work: " + m_update_error : m_update_known ? "This is the newest version." : "Not checked yet.";
+            c.text(Font::Regular, 23, x + 30, y + 92, said, any ? kGold : kBody, Align::Left, w - 60);
+            c.text(Font::Regular, 21, x + 30, y + 128, m_channel == "latest" ? "Latest: every new build, with the newest OpenRAC. It may have new problems." : m_channel == "off" ? "Off: nothing is checked until you ask." : "Stable: only builds that were played and found good.", kDim);
+            float bx = x + 30;
+            if (any && !m_replaced) bx += button("update", bx, y + h - 82, "Update to build " + m_new.build, kDownload, [this] { get_update(); }, 1, 58) + 16;
+            bx += button("check", bx, y + h - 82, "Check now", kRefresh, [this] { look_for_update(true); }, m_checking || m_replaced ? 3 : 0, 58) + 16;
+            button("channel", bx, y + h - 82, std::string("Get: ") + (m_channel == "latest" ? "Latest" : m_channel == "off" ? "Off" : "Stable"), kGear, [this] {
+                std::string error;
+                const std::string to = m_channel == "stable" ? "latest" : m_channel == "latest" ? "off" : "stable";
+                if (!update::set_channel(m_library.paths(), to, error)) { toast(error, true); return; }
+                m_channel = to;
+                m_new = {};
+                m_update_known = false;
+                m_update_error.clear();
+                if (to != "off") look_for_update(false);
+            }, m_checking ? 3 : 0, 58);
+            y += h + 28;
+        }
+    }
+    {
         const float line = 56, h = 172 + std::max(1.f, float(m_found.size())) * line + 86;
         panel(x, y, w, h);
         c.icon(kFolder, x + 30, y + 24, 34, kAmber);
@@ -1261,6 +1398,17 @@ void App::draw(double now) {
 
 void App::paint(double now) {
     m_now = now;
+    if (m_checking == 2) {
+        m_checker.join();
+        m_checking = 0;
+        m_update_error = m_checked_error;
+        m_new = {};
+        m_update_known = m_update_error.empty();
+        if (update::compare(m_checked.build, m_here.build) > 0) {
+            m_new = m_checked;
+            toast("Build " + m_new.build + " is available. Get it in Settings.");
+        } else if (m_update_asked) toast(m_update_known ? "This is the newest version." : "The check did not work: " + m_update_error, !m_update_known);
+    }
     if (m_jobs.ended() != m_seen_jobs) { m_seen_jobs = m_jobs.ended(); ended(); }
     if (m_images.changes() != m_seen_images) { m_seen_images = m_images.changes(); refresh(); }
     if (now - m_looked > 6 && !m_images.looking()) { m_looked = now; m_images.look(); }

@@ -3,7 +3,7 @@
 #   bundle-tools.sh OPENRAC_DIR CPYTHON_SOURCE HOST_PYTHON OUT_DIR
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; O="$1"; P="$2"; PY="$3"; T="$4"; rm -rf "$T"; mkdir -p "$T/python" "$T/launcher"
-cp "$HERE/ps5_run.py" "$T/python/"
+cp "$HERE/"{ps5_run,ps5_update}.py "$T/python/"
 (cd "$O" && find extractor tools/openrac_common tools/extractor.py games/*/game.json port/game/*/differences.json progress/summary.json \
   \( -name '*.py' -o -name '*.json' -o -name '*.tsv' \) -not -name 'test_*' -not -path '*__pycache__*' -type f 2>/dev/null) | while read -r f; do mkdir -p "$T/$(dirname "$f")"; cp "$O/$f" "$T/$f"; done
 mkdir -p "$T/port/polaris/enhanced/lighting"; for d in lighting water; do [[ -d "$O/port/polaris/enhanced/$d/profiles" ]] && mkdir -p "$T/port/polaris/enhanced/$d" && cp -r "$O/port/polaris/enhanced/$d/profiles" "$T/port/polaris/enhanced/$d/"; done   # the lighting baker's lists

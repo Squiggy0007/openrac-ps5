@@ -73,7 +73,7 @@ struct Script {
     }
 };
 Key of_word(const std::string& w) {
-    constexpr std::pair<const char*, Key> all[] = {{"up", Key::Up}, {"down", Key::Down}, {"left", Key::Left}, {"right", Key::Right}, {"ok", Key::Ok}, {"back", Key::Back}, {"square", Key::Square}, {"l1", Key::L1}, {"r1", Key::R1}, {"options", Key::Options}};
+    constexpr std::pair<const char*, Key> all[] = {{"up", Key::Up}, {"down", Key::Down}, {"left", Key::Left}, {"right", Key::Right}, {"ok", Key::Ok}, {"back", Key::Back}, {"square", Key::Square}, {"triangle", Key::Triangle}, {"l1", Key::L1}, {"r1", Key::R1}, {"options", Key::Options}};
     for (const auto& [n, k] : all) if (w == n) return k;
     return Key::None;
 }

@@ -26,9 +26,21 @@ if(PS5)
   target_compile_definitions(SDL3-static PRIVATE SDL_VIDEO_RENDER_VULKAN=1)
 endif()
 
-add_library(openrac_launcher_core STATIC src/json.cpp src/digest.cpp src/files.cpp src/library.cpp src/levels.cpp src/jobs.cpp)
+# The secure connection of the updates: OpenRAC's own choice and version (port/cmake/Transport.cmake).
+include(FetchContent)
+FetchContent_Declare(mbedtls
+  URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
+  URL_HASH SHA256=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b)
+foreach(off ENABLE_PROGRAMS ENABLE_TESTING MBEDTLS_FATAL_WARNINGS USE_SHARED_MBEDTLS_LIBRARY)
+  set(${off} OFF CACHE BOOL "" FORCE)
+endforeach()
+set(MBEDTLS_USER_CONFIG_FILE "${CMAKE_CURRENT_SOURCE_DIR}/src/tls_config.h" CACHE FILEPATH "" FORCE)
+FetchContent_MakeAvailable(mbedtls)
+
+add_library(openrac_launcher_core STATIC src/net.cpp src/update.cpp src/json.cpp src/digest.cpp src/files.cpp src/library.cpp src/levels.cpp src/jobs.cpp)
 target_include_directories(openrac_launcher_core PUBLIC src)
 target_compile_options(openrac_launcher_core PRIVATE -Wall -Wextra)
+target_link_libraries(openrac_launcher_core PRIVATE mbedtls)
 add_library(openrac_launcher_ui STATIC src/draw.cpp src/app.cpp)
 target_link_libraries(openrac_launcher_ui PUBLIC openrac_launcher_core SDL3::SDL3-static)
 target_compile_options(openrac_launcher_ui PRIVATE -Wall -Wextra)

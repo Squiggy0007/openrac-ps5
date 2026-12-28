@@ -12,7 +12,7 @@ index c1d4af97..06a70b84 100644
    endif()
    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 diff --git a/port/cmake/Window.cmake b/port/cmake/Window.cmake
-index 89075d25..0202f638 100644
+index 06811292..4f66a8e1 100644
 --- a/port/cmake/Window.cmake
 +++ b/port/cmake/Window.cmake
 @@ -90,7 +90,7 @@ target_include_directories(openrac_platform PRIVATE "${PROJECT_SOURCE_DIR}/../sd
@@ -80,10 +80,10 @@ index d0a74f00..d6fe4d0a 100644
      return 0;
  #endif
 diff --git a/port/game/common/frontend.cpp b/port/game/common/frontend.cpp
-index bc87722d..fb59fcd0 100644
+index 38f0e6c7..195f14c4 100644
 --- a/port/game/common/frontend.cpp
 +++ b/port/game/common/frontend.cpp
-@@ -651,7 +651,7 @@ bool start_sdl(const std::string& game_id, std::string& error) {
+@@ -656,7 +656,7 @@ bool start_sdl(const std::string& game_id, std::string& error) {
  #endif
      unsigned subsystems = platform::kVideo | platform::kGamepad;
  
@@ -108,6 +108,19 @@ index 3070088f..4026f394 100644
  #elif !defined(__ANDROID__)
  #include <sys/vfs.h>
  #endif
+diff --git a/port/game/common/net/coop_link_test.c b/port/game/common/net/coop_link_test.c
+index 2862ad93..0f65cc68 100644
+--- a/port/game/common/net/coop_link_test.c
++++ b/port/game/common/net/coop_link_test.c
+@@ -18,6 +18,8 @@ typedef struct pollfd poll_entry;
+ #define INVALID_FD INVALID_SOCKET
+ #define close_socket closesocket
+ #else
++#include <netinet/in.h>
++#include <netinet/tcp.h>
+ #include <arpa/inet.h>
+ #include <errno.h>
+ #include <fcntl.h>
 diff --git a/port/game/common/program/game_copy.cpp b/port/game/common/program/game_copy.cpp
 index 03ffc24d..5b200180 100644
 --- a/port/game/common/program/game_copy.cpp
@@ -122,10 +135,10 @@ index 03ffc24d..5b200180 100644
  
  #if defined(_WIN32)
 diff --git a/port/game/common/program/sound.cpp b/port/game/common/program/sound.cpp
-index 96054a9a..c206e5a5 100644
+index 9f7d533b..57f00a19 100644
 --- a/port/game/common/program/sound.cpp
 +++ b/port/game/common/program/sound.cpp
-@@ -503,7 +503,7 @@ void open_output(taunter::Timeline& timeline) {
+@@ -531,7 +531,7 @@ void open_output(taunter::Timeline& timeline) {
      const int ahead = ahead_ms();
      taunter::OutputParts parts;
  

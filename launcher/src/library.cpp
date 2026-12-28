@@ -58,12 +58,17 @@ const Action* Version::action(std::string_view id) const {
     return nullptr;
 }
 
+Strings unlocked(const Paths& paths) {
+    return split(ini::read_value(files::read(paths.data + "/launcher/launcher.ini").value_or(""), "games_unlocked").value_or(""), ',');
+}
+
 bool Library::load(std::string& error) {
     m_games.clear();
     Json actions, progress;
     if (!read_json(m_paths.tools + "/launcher/actions.json", actions, error)) return false;
     if (actions["format"].number != 1) { error = "launcher/actions.json is newer than this launcher reads"; return false; }
     std::string ignored;
+    const Strings found = unlocked(m_paths);
     read_json(m_paths.tools + "/progress/summary.json", progress, ignored);
 
     for (const std::string& id : files::list(m_paths.tools + "/games")) {
@@ -90,6 +95,7 @@ bool Library::load(std::string& error) {
             const Json& percent = progress[out.key]["progress"]["percent"];
             if (percent) out.percent = percent.number;
             const std::string unready = raw["unready"].str(v["unready"].str());
+            out.locked = raw["locked"].is(true) && std::find(found.begin(), found.end(), game.id) == found.end();
             for (const Json& a : actions["versions"][out.key].items) {
                 Action act;
                 act.id = a["id"].str();
@@ -104,7 +110,7 @@ bool Library::load(std::string& error) {
                 act.warning = a["warning"].str();
                 act.args = strings(a["args"]);
                 for (const Json& n : a["needs"].items) act.needs.push_back({n["path"].str(), n["from"].str()});
-                if (!unready.empty() && act.kind == "play") { act.state = "planned"; act.warning.clear(); }
+                if ((!unready.empty() || out.locked) && act.kind == "play") { act.state = "planned"; act.warning.clear(); }
                 out.actions.push_back(std::move(act));
             }
             game.versions.push_back(std::move(out));

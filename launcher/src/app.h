@@ -7,6 +7,7 @@
 
 #include "draw.h"
 #include "jobs.h"
+#include "update.h"
 
 enum class Key { None, Up, Down, Left, Right, Ok, Back, Square, Triangle, L1, R1, Options };
 
@@ -64,6 +65,9 @@ private:
     void ask(std::string title, std::string text, std::vector<Button> buttons, bool list = false);
     std::string new_crash(const std::string& game) const;
     void toast(std::string text, bool bad = false);
+    void look_for_update(bool asked);  // on a thread; asked: the player did, and is told either way
+    void get_update();
+    void unlock_games();
     void go(Page p);
     void pick(int game);
 
@@ -103,6 +107,16 @@ private:
     bool m_baker = false, m_quit = false;
     std::thread m_sweeper;
     std::atomic<bool> m_leaving{false};
+    // updates: this app, and the newest there is
+    update::Release m_here, m_new;
+    std::string m_channel, m_update_error;
+    bool m_update_known = false, m_update_asked = false, m_replaced = false;
+    std::thread m_checker;
+    std::atomic<int> m_checking{0};  // 1: on its thread; 2: done, to be read
+    update::Release m_checked;
+    std::string m_checked_error;
+    int m_found_clicks = 0;
+    double m_found_at = -100;
 
     Page m_page = Page::Games;
     int m_game = 0;

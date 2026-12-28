@@ -21,6 +21,8 @@ int host_play(const char* id, int argc, const char* const* argv);
 const char* host_tools_root(void);  // OpenRAC's scripts and lists: launcher/actions.json, games/, tools/, extractor/ ...
 const char* host_data_root(void);   // the player's files: /data/openrac
 const char* host_app_root(void);    // the app's own folder: openrac-<game>-<version>.bin, launcher/ (the fonts)
+int host_restart(void);             // this launcher again, as it is on the disk now; returns only on failure
+const char* host_app_places(void);  // the folders apps are kept in, a line each: this one's own is in one of them
 uint64_t host_free_space(const char *folder);   // bytes; 0: the system does not say
 void host_log(const char* line);
 #ifdef __cplusplus

@@ -3,6 +3,7 @@
 #pragma once
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -18,6 +19,8 @@ struct Step {
     Strings args;         // after the script
     std::string grows;    // a folder that fills up while it runs ...
     std::uint64_t to = 0; // ... to about this many bytes
+    // A step of the launcher's own: its status, 0 for good; what it says goes to `line`.
+    std::function<int(const std::function<void(const std::string&)>& line, const std::function<bool()>& go_on)> own;
 };
 
 struct JobView {
@@ -29,6 +32,7 @@ struct JobView {
     double percent = -1;               // -1: no count
     double seconds = 0;                // running for, or how long it took
     std::string error;
+    bool final = false;                // it cannot be stopped any more
     Strings lines;                     // the last ones
 };
 
@@ -37,7 +41,7 @@ public:
     ~Jobs();
     bool busy() const { return m_busy; }
     void start(std::string kind, const Version& v, std::string title, std::vector<Step> steps);
-    void stop() { m_cancel = 1; }
+    void stop();
     JobView view() const;
     void forget();  // a finished one's result is no longer shown
     // How often a job ended: a page reads its state again when it changes.
@@ -57,6 +61,7 @@ private:
     std::atomic<bool> m_busy{false};
     std::atomic<int> m_ended{0};
     volatile int m_cancel = 0;
+    bool m_final = false;  // from here on it may not stop half way
 };
 
 // The images in the player's folder and what each is, read on a thread and kept in a file by size and change time.

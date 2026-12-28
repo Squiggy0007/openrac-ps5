@@ -35,6 +35,8 @@ extern "C" {
 const char* host_tools_root(void) { return env("OPENRAC_TOOLS", "/tmp/openrac/tools"); }
 const char* host_data_root(void) { return env("OPENRAC_DATA", "/tmp/openrac/data"); }
 const char* host_app_root(void) { return env("OPENRAC_APP", "/tmp/openrac/app"); }
+int host_restart(void) { host_log("host_restart"); return -1; }
+const char* host_app_places(void) { return env("OPENRAC_PLACES", "/tmp/openrac/places"); }
 uint64_t host_free_space(const char *folder) { struct statvfs s; return statvfs(folder, &s) == 0 ? uint64_t(s.f_bavail) * s.f_frsize : 0; }
 void host_log(const char* line) { std::fprintf(stderr, "%s\n", line); }
 

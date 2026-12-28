@@ -24,4 +24,23 @@ PY
 cp "$O/launcher/THIRD_PARTY_NOTICES.md" "$APP/launcher/art/"; fi
 cp "$O/"{COPYING,LICENSE.md,THIRD_PARTY_NOTICES.md,CREDITS.md} "$APP/"
 if find "$APP" \( -iname '*.iso' -o -iname '*.elf' -o -iname '*.wad' -o -iname 'SC[UE]S*' \) | grep .; then echo "game data in the app" >&2; exit 1; fi
+# What this version is, for its own launcher and, beside the zip, for the older ones that look for it (launcher/src/update.cpp).
+python3 - "$APP" "$V" "$O" "$HERE/NOTES" <<'PY'
+import json, os, re, subprocess, sys, time
+app, build, o, notes = sys.argv[1:]
+version = json.load(open(o + "/launcher/package.json"))["version"]
+commit = os.environ.get("OPENRAC_COMMIT") or re.search(r'OPENRAC_COMMIT:-(\w+)', open(os.path.dirname(notes) + "/../pins.sh").read())[1]
+info = {"format": 1, "build": build, "openrac": f"{version} ({commit[:8]})", "date": time.strftime("%Y-%m-%d", time.gmtime()), "notes": [l[2:].strip() for l in open(notes) if l.startswith("- ")]}
+json.dump(info, open(app + "/launcher/build.json", "w"), indent=1)
+files = sorted(os.path.relpath(os.path.join(d, f), app) for d, _, fs in os.walk(app) for f in fs)
+json.dump(files + ["launcher/files.json"], open(app + "/launcher/files.json", "w"), indent=0)
+PY
 Z="$OUT/OpenRAC-PS5-build$V.zip"; rm -f "$Z"; (cd "$OUT" && zip -qrX "$(basename "$Z")" "$ID"); ls -la "$Z"; du -sh "$APP"
+python3 - "$APP/launcher/build.json" "$Z" "$OUT/update.json" <<'PY'
+import hashlib, json, os, sys
+info = json.load(open(sys.argv[1])); z = sys.argv[2]; h = hashlib.sha256()
+with open(z, "rb") as f:
+    while part := f.read(1 << 22): h.update(part)
+info |= {"url": f"https://github.com/Squiggy0007/openrac-ps5/releases/download/build-{info['build']}/{os.path.basename(z)}", "size": os.path.getsize(z), "sha256": h.hexdigest()}
+json.dump(info, open(sys.argv[3], "w"), indent=1)
+PY

@@ -24,6 +24,7 @@ struct Version {
     std::string region, serial;
     std::uint64_t disc_size = 0, boot_size = 0;
     std::string boot_sha1, boot_sha256;
+    bool locked = false;  // there to be found, and not found yet
     double percent = -1;  // code rebuilt so far; -1 unknown
     std::vector<Action> actions;
     const Action* action(std::string_view id) const;
@@ -77,6 +78,9 @@ bool make_dirs(const std::string& path);
 // Links are taken away, never followed. go_on: asked before each file; false ends it.
 bool remove_tree(const std::string& path, std::string& error, const std::function<bool()>& go_on = {});
 }  // namespace files
+
+// Games there to be found (game.json, "locked"): not playable until the player finds them (OpenRAC's unlock.ts).
+Strings unlocked(const Paths& paths);
 
 class Library {
 public:

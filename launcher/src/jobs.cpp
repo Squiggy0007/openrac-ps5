@@ -63,8 +63,14 @@ void Jobs::start(std::string kind, const Version& v, std::string title, std::vec
         m_began = now_seconds();
     }
     m_cancel = 0;
+    m_final = false;
     m_busy = true;
     m_thread = std::thread([this, steps = std::move(steps)]() mutable { run(std::move(steps)); });
+}
+
+void Jobs::stop() {
+    const std::scoped_lock hold(m_lock);
+    if (!m_final) m_cancel = 1;
 }
 
 JobView Jobs::view() const {
@@ -95,6 +101,17 @@ void Jobs::line(const char* raw) {
     if (constexpr std::string_view copied = "openrac-copied: "; std::strncmp(raw, copied.data(), copied.size()) == 0) {
         const std::scoped_lock hold(m_lock);
         if (m_total) { const std::uint64_t n = std::min(std::strtoull(raw + copied.size(), nullptr, 10) + 0ull, m_total + 0ull); count(double(n), double(m_total), size_text(n) + " of " + size_text(m_total)); }
+        return;
+    }
+    // ps5_update.py: how much there is to write, and that it now puts the files in their place
+    if (unsigned long long n = 0; std::sscanf(raw, "openrac-total: %llu", &n) == 1) { const std::scoped_lock hold(m_lock); m_total = n; return; }
+    if (std::strncmp(raw, "openrac-point-of-no-return", 26) == 0) {
+        const std::scoped_lock hold(m_lock);
+        if (!m_cancel) m_view.final = m_final = true;
+        m_view.phase = "Putting the new version in place";
+        m_view.percent = -1;
+        m_view.note = "Leave the PS5 on";
+        m_view.left.clear();
         return;
     }
     if (long n = 0; std::sscanf(raw, "openrac-files: %ld", &n) == 1) {     // a sign of life between two levels
@@ -168,14 +185,15 @@ void Jobs::run(std::vector<Step> steps) {
             m_view.left.clear();
             m_first_done = -1;
             m_id = s.id;
-            m_total = s.grows.empty() ? 0 : s.to;
+            m_total = s.grows.empty() && !s.own ? 0 : s.to;
         }
         const double began = now_seconds();
         host_log(("== " + s.id + (s.baker ? "" : " " + s.script)).c_str());
         std::vector<const char*> argv;
         for (const std::string& a : s.args) argv.push_back(a.c_str());
         const auto each = [](void* self, const char* text) { static_cast<Jobs*>(self)->line(text); };
-        status = s.baker ? host_run_baker(int(argv.size()), argv.data(), each, this, &m_cancel) : host_run_python(s.script.c_str(), int(argv.size()), argv.data(), each, this, &m_cancel);
+        if (s.own) status = s.own([this](const std::string& text) { line(text.c_str()); }, [this] { return !m_cancel; });
+        else status = s.baker ? host_run_baker(int(argv.size()), argv.data(), each, this, &m_cancel) : host_run_python(s.script.c_str(), int(argv.size()), argv.data(), each, this, &m_cancel);
         note_time(m_view.version + "  " + s.phase, now_seconds() - began, m_cancel ? "stopped" : status ? "failed" : "done");
         // What a stopped or broken step had copied: up to a whole disc, and nothing reads it.
         if (std::string why; (status || m_cancel) && !s.grows.empty() && !files::remove_tree(s.grows, why)) host_log(why.c_str());
