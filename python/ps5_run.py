@@ -7,6 +7,7 @@
 #   - the disc image is not kept a second time beside its files (the launcher has it, and the games never read it).
 import errno
 import io
+import json
 import os
 import sys
 import types
@@ -168,50 +169,85 @@ def patch_files():
 
     files._link = _link
 
-    # The disc's data copied as disc_files does, into one piece of memory used again, and timed.
+
+def read_where_it_is(x):
+    """extractor.py's extract(), for a console: every file of the disc is checked as there, but only the small ones are written.
+    The game reads the disc through sectors.tsv, which names files of this folder; here it names one, disc.iso, and disc.link says
+    which image of the player's that is (ps5/shell/pack.c). A copy took 4 GB and half an hour."""
     import time
-    from openrac_common import disc_files
-    memory = memoryview(bytearray(disc_files.COPY_BLOCK))
-    spent = {"read": 0.0, "write": 0.0, "files": 0.0, "bytes": 0, "count": 0, "said": 0, "shown": 0.0}
+    small = 32 << 20
 
-    def copy_range(src, offset, size, dest):
+    def extract(image, game, proj, minimum=x.MIN_IMAGE_SIZE, boot_only=False, link_image=False):
+        x.check_image_file(image, minimum)
+        entries = x.files_of(image)
+        serial = x.iso9660.boot_serial(image)
+        print(f"{image.name}: {len(entries)} files on the disc, boot executable {serial}")
+        iso_data = proj / "iso_data"
+        temp, final = iso_data / "_temp", iso_data / game
+        if temp.exists():
+            x.shutil.rmtree(temp)
+        temp.mkdir(parents=True)
+        memory = memoryview(bytearray(8 << 20))
+        hashes, done, reading, checking, shown = {}, 0, 0.0, 0.0, 0.0
         clock = time.monotonic
-        t = clock()
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        src.seek(offset)
-        left = size
-        out = open(dest, "wb", buffering=0)
-        spent["files"] += clock() - t
-        with out:
-            while left:
-                t = clock()
-                n = src.readinto(memory[:min(left, len(memory))])
-                if not n:
-                    raise ValueError(f"{dest.name} runs past the end of the image")
-                now = clock()
-                spent["read"] += now - t
-                part = memory[:n]
-                while part:
-                    part = part[out.write(part):]
-                spent["write"] += clock() - now
-                left -= n
-        spent["bytes"] += size
-        spent["count"] += 1
-        if clock() - spent["shown"] > 0.5:
-            spent["shown"] = clock()
-            print(f"openrac-copied: {spent['bytes']}", flush=True)
-        if spent["bytes"] - spent["said"] >= 1 << 29:
-            spent["said"] = spent["bytes"]
-            print(f"  copied {spent['bytes'] >> 20} MB in {spent['count']} files: "
-                  f"reading {spent['read']:.0f} s, writing {spent['write']:.0f} s, making files {spent['files']:.0f} s", flush=True)
+        with open(image, "rb", buffering=0) as f:
+            for path, lba, size in entries:
+                f.seek(lba * x.SECTOR)
+                h, left, kept = x.hashlib.sha1(), size, []
+                while left:
+                    a = clock()
+                    n = f.readinto(memory[:min(left, len(memory))])
+                    if not n:
+                        raise x.ExtractError(4020, f"{path} runs past the end of the image")
+                    b = clock()
+                    h.update(memory[:n])
+                    reading += b - a
+                    checking += clock() - b
+                    if size <= small:
+                        kept.append(bytes(memory[:n]))
+                    left -= n
+                    done += n
+                    if b - shown > 0.25:
+                        shown = b
+                        print(f"openrac-copied: {lba * x.SECTOR + size - left}", flush=True)
+                if size <= small:
+                    (temp / path).parent.mkdir(parents=True, exist_ok=True)
+                    (temp / path).write_bytes(b"".join(kept))
+                hashes[path] = h.hexdigest()
+        print(f"  {done >> 20} MB checked: reading {reading:.1f} s, checking {checking:.1f} s", flush=True)
+        try:
+            boot = temp / serial if serial else None
+            boot_sha256 = x.digest.sha256(boot) if boot and boot.is_file() else None
+            g, name, version = x.validate(game, serial, hashes.get(serial or ""), hashes, boot_sha256)
+        except x.ExtractError as e:
+            if e.code in (4001, 4002, 4011, 4012):
+                x.print_new_build(serial, hashes.get(serial or ""), hashes)
+            x.shutil.rmtree(temp)
+            raise
+        print(f"validated: {g['title']} ({version['region']}, {serial}), boot executable SHA-1 matches games/{game}/game.json")
+        try:
+            x.disc_files.unpack_programs(game, temp, boot=serial)
+        except ValueError as e:
+            x.shutil.rmtree(temp)
+            raise x.ExtractError(4012, str(e)) from e
+        sectors = image.stat().st_size // x.SECTOR
+        x.disc_files.write_map([x.disc_files.Piece(0, sectors, sectors * x.SECTOR, "disc.iso")], temp)
+        (temp / "disc.link").write_text(f"{image}\n" + "".join(
+            f"{lba * x.SECTOR}\t{size}\t{path}\n" for path, lba, size in entries if size > small), encoding="utf-8")
+        info = [{"serial": serial, "version": f"{game}/{name}", "elf_sha1": hashes[serial], "files": len(hashes),
+                 "contents": x.contents_hash(hashes), "image": image.name}]
+        (temp / "buildinfo.json").write_text(json.dumps(info, indent=2) + "\n")
+        if final.exists():
+            n = 0       # its thousands of files are removed by the launcher when it starts, beside everything else
+            while (iso_data / f".{game}-old{n}").exists():
+                n += 1
+            os.rename(final, iso_data / f".{game}-old{n}")
+        temp.rename(final)
+        _ps5host.mount(str(final))
+        print(f"set up in {final}, read from {image}")
+        return info[0]
 
-    disc_files.copy_range = copy_range
-
-    # What the disc's file system does not name goes into pieces of 1 GB, not one file for each of the game's 7000 parts:
-    # the console takes a long time to make a file. The game finds every sector through sectors.tsv either way.
-    piece = (1 << 30) // disc_files.SECTOR
-    disc_files.toc_lumps = lambda image, log=print: {
-        first: f"part/{first // piece}" for first in range(piece, os.stat(image).st_size // disc_files.SECTOR, piece)}
+    x.extract = extract
 
 
 def levels_in_memory(module, dest):
@@ -281,6 +317,8 @@ def run(root, script, args):
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
+        if name == "extractor":
+            read_where_it_is(module)
         if hasattr(module, "worker_pool"):
             module.worker_pool = level_pool
             module.share_identical_files = lambda out: 0    # an app makes no links: it would read everything and change nothing

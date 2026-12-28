@@ -125,7 +125,7 @@ void Jobs::line(const char* raw) {
             const std::size_t open = text.rfind('(');
             m_view.left = open != std::string::npos && text.back() == ')' ? text.substr(open + 1, text.size() - open - 2) : "";
             char t[16];
-            std::snprintf(t, sizeof t, "%.0f %%", m_view.percent);
+            std::snprintf(t, sizeof t, "%.0f%%", m_view.percent);
             m_view.note = t;
             return;
         }

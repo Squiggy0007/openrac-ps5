@@ -108,7 +108,16 @@ static PyObject *host_memory(PyObject *self, PyObject *prefix)
     return PyBool_FromLong(pack_memory != NULL);
 }
 
-static PyMethodDef g_methods[] = {{"memory", host_memory, METH_O, NULL}, {"made", host_made, METH_O, NULL}, {"frame", host_frame, METH_O, NULL}, {"write", host_write, METH_O, NULL}, {"cancelled", host_cancelled, METH_NOARGS, NULL}, {"interrupt", host_interrupt, METH_O, NULL}, {NULL, NULL, 0, NULL}};
+__attribute__((weak)) int pack_mount(const char *dir);
+static PyObject *host_mount(PyObject *self, PyObject *dir)
+{
+    (void)self;
+    const char *p = PyUnicode_AsUTF8(dir);
+    if (!p) return NULL;
+    return PyBool_FromLong(pack_mount && pack_mount(p));
+}
+
+static PyMethodDef g_methods[] = {{"mount", host_mount, METH_O, NULL}, {"memory", host_memory, METH_O, NULL}, {"made", host_made, METH_O, NULL}, {"frame", host_frame, METH_O, NULL}, {"write", host_write, METH_O, NULL}, {"cancelled", host_cancelled, METH_NOARGS, NULL}, {"interrupt", host_interrupt, METH_O, NULL}, {NULL, NULL, 0, NULL}};
 static PyModuleDef_Slot g_slots[] = {{Py_mod_multiple_interpreters, Py_MOD_PER_INTERPRETER_GIL_SUPPORTED}, {0, NULL}};
 static struct PyModuleDef g_module = {PyModuleDef_HEAD_INIT, "_ps5host", NULL, 0, g_methods, g_slots, NULL, NULL, NULL};
 static PyObject *init_host(void) { return PyModuleDef_Init(&g_module); }

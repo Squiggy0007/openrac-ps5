@@ -128,6 +128,11 @@ Installed Library::installed(const std::string& game) const {
     if (!read_json(dir + "/buildinfo.json", info, error) || info.items.empty()) return out;
     if (!files::exists(dir + "/disc.iso") && !files::exists(dir + "/sectors.tsv")) return out;
     out.there = true;
+    // The player's image, which the game reads where it is (disc.link, ps5/shell/pack.c).
+    if (const auto link = files::read(dir + "/disc.link")) {
+        out.reads = link->substr(0, link->find('\n'));
+        out.reads_there = files::exists(out.reads);
+    }
     out.version = info.items[0]["version"].str();
     out.image = info.items[0]["image"].str();
     return out;
@@ -238,6 +243,12 @@ std::optional<Plan> Library::plan(const Version& v, const Action& a, const std::
     // As the copy an installer carries says it (tools/bundle_standalone.py): the levels go outside OpenRAC's own folder.
     if (elsewhere && a.id == "port-levels" && std::find(out.args.begin(), out.args.end(), "--anywhere") == out.args.end()) out.args.push_back("--anywhere");
     return out;
+}
+
+bool Library::read_from(const Version& v, const std::string& image, std::string& error) const {
+    const std::string link = m_paths.game_data(v.game) + "/iso_data/" + v.game + "/disc.link", old = files::read(link).value_or("");
+    const std::size_t line = old.find('\n');
+    return files::write_whole(link, image + (line == std::string::npos ? "\n" : old.substr(line)), error);
 }
 
 Plan Library::plan_extract(const Version& v, const std::string& disc) const {
@@ -396,9 +407,11 @@ std::string size_text(std::uint64_t bytes) {
 
 std::string percent_text(double p) {
     char t[40];
-    std::snprintf(t, sizeof t, "%.2f %%", p);
-
-    return t;
+    std::snprintf(t, sizeof t, "%.2f", p);
+    std::string s = t;      // 100%, 95.6%, 12.56%
+    while (s.back() == '0') s.pop_back();
+    if (s.back() == '.') s.pop_back();
+    return s + "%";
 }
 
 std::string elapsed_text(double seconds) {

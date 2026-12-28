@@ -40,6 +40,8 @@ struct Installed {
     bool there = false;
     std::string version;  // rac1/ntsc
     std::string image;    // the image's name, as the extractor noted it
+    std::string reads;         // the disc image it reads, where the player has it
+    bool reads_there = true;
 };
 
 struct Image {
@@ -98,6 +100,7 @@ public:
 
     std::optional<Plan> plan(const Version& v, const Action& a, const std::string& disc, std::string& error) const;
     // The set-up from an image, for any game (install.rs, plan_extract).
+    bool read_from(const Version& v, const std::string& image, std::string& error) const;  // the image has another name or place now
     Plan plan_extract(const Version& v, const std::string& disc) const;
     Strings play_args(const Version& v, std::string& error) const;
     bool uninstall(const Version& v, std::string& error) const;

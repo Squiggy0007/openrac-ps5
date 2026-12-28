@@ -74,8 +74,10 @@ App::App(Library& library, Canvas& canvas) : m_library(library), c(canvas), m_im
     // everything else, as the console takes minutes for their thousands of files. Listed now, before a job makes its own.
     std::vector<std::string> left;
     for (const Game& g : library.games()) {
-        const std::string port = library.paths().game_data(g.id) + "/port";
-        for (const std::string& name : files::list(port)) if (name.size() > 2 && name[0] == '.' && name.find('-') != std::string::npos && name.compare(0, 11, ".in-memory-") != 0) left.push_back(port + "/" + name);
+        for (const char* in : {"/port", "/iso_data"}) {
+            const std::string port = library.paths().game_data(g.id) + in;
+            for (const std::string& name : files::list(port)) if (name.size() > 2 && name[0] == '.' && name.find('-') != std::string::npos && name.compare(0, 11, ".in-memory-") != 0) left.push_back(port + "/" + name);
+        }
     }
     if (!left.empty()) m_sweeper = std::thread([this, left = std::move(left)] {
         std::string error;
@@ -135,8 +137,8 @@ GameState App::state_of(const Game& g) const {
     using K = GameState::Kind;
     using T = GameState::Tone;
     const Image* found = m_library.image_of(v.key, m_found);
-    // About as much as the disc, 1 GB of levels, and some room.
-    s.needs = (found ? found->size : v.disc_size) + (s.planned ? 0 : 1'300'000'000) + 100'000'000;
+    // 1 GB of levels, and some room: the disc is read from the player's image.
+    s.needs = (s.planned ? 0 : 1'300'000'000) + 100'000'000;
 
     if (job.state == JobView::State::Running && job.version == v.key && job.kind == "setup") {
         s.kind = K::Working; s.label = "Stop"; s.icon = kX; s.hint = job.phase; s.tone = T::Warn;
@@ -149,7 +151,7 @@ GameState App::state_of(const Game& g) const {
         s.label = found ? "Setup" : "Setup from your disc";
         const bool later = s.planned || !s.program;
         s.primary = !later;
-        s.hint = found ? "Found in your games folder: " + found->name : "Put the image (.iso) of your own disc in " + m_library.paths().images() + ". OpenRAC never downloads a game.";
+        s.hint = found ? "Found: " + found->name + ". Keep it there: the game reads it as you play." : "Put the image (.iso) of your own disc in " + m_library.paths().images() + ". OpenRAC never downloads a game.";
         if (later) s.hint = "Not playable yet. You can run Setup now, so it is ready later." + (found ? "" : " Put the image (.iso) of your own disc in " + m_library.paths().images() + ".");
         s.status = later ? "Not playable yet" : found ? "Ready for Setup" : "No setup yet";
         if (!found) for (const Image& i : m_found) if (i.part && i.key == v.key) {
@@ -168,13 +170,16 @@ GameState App::state_of(const Game& g) const {
         s.status = "Not playable yet";
         return s;
     }
-    if (!files_ready || !s.levels_ready) {
+    // The image got another name or place: the game is told; it is gone: it has to come back.
+    bool lost = !s.set_up.reads.empty() && !s.set_up.reads_there;
+    if (std::string error; lost && !s.image.empty() && m_library.read_from(v, s.image, error)) lost = false;
+    if (!files_ready || !s.levels_ready || lost) {
         s.icon = kDisc;
         s.tone = T::Warn;
-        if (s.image.empty()) {
+        if (s.image.empty() || lost) {
             s.kind = K::FindDisc;
             s.label = "Find disc image";
-            s.hint = "The next step reads your disc image, and it is not where it was. Put it in " + m_library.paths().images() + ".";
+            s.hint = std::string(lost ? "The game" : "The next step") + " reads your disc image, and it is not where it was. Put it in " + m_library.paths().images() + ".";
             s.status = "Disc image not found";
             s.primary = true;
             return s;
@@ -182,8 +187,8 @@ GameState App::state_of(const Game& g) const {
         s.kind = K::Levels;
         s.primary = true;
         s.label = files_ready ? "Get Levels" : "Unpack";
-        s.hint = files_ready ? "Reads the levels from your disc so the game can draw them, then starts the game. A few minutes and 1 GB, once."
-                             : "Writes your disc's data out as the files the game reads, then gets the rest ready and starts it. A few minutes and about as much space as the disc, once.";
+        s.hint = files_ready ? "Reads the levels from your disc so the game can draw them. A few minutes and 1 GB, once."
+                             : "Checks your disc image, then gets the levels ready. A few minutes, once.";
         s.status = files_ready ? "Needs its levels" : "Needs the disc's files";
         return s;
     }

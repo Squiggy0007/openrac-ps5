@@ -259,13 +259,20 @@ int main(int argc, char **argv)
 #ifdef LAUNCHER
     for (unsigned g = 0; g < sizeof games / sizeof games[0]; g++) {
         char d[200], v[500];
+        snprintf(d, sizeof d, DATA_DIR "/active/%s/data/iso_data/%s", games[g], games[g]);
+        if (pack_mount(d)) say("disc image read where it is: %s", games[g]);
         snprintf(d, sizeof d, DATA_DIR "/active/%s/data/port", games[g]);
         DIR *l = opendir(d);
         for (struct dirent *e; l && (e = readdir(l));) if (e->d_name[0] != '.') { snprintf(v, sizeof v, "%s/%s", d, e->d_name); if (pack_mount(v)) say("levels in one file: %s", v); }
         if (l) closedir(l);
     }
 #else
-    for (int i = 0; i + 1 < g_run.argc; i++) if (!strcmp(g_run.argv[i], "--levels") && pack_mount(g_run.argv[i + 1])) say("levels in one file");
+    for (int i = 0; i + 1 < g_run.argc; i++) {
+        char d[600];
+        snprintf(d, sizeof d, "%s/iso_data/" GAME, g_run.argv[i + 1]);
+        if (!strcmp(g_run.argv[i], "--levels") && pack_mount(g_run.argv[i + 1])) say("levels in one file");
+        if (!strcmp(g_run.argv[i], "--data") && pack_mount(d)) say("disc image read where it is");
+    }
 #endif
     ps5_speed_start();
     say("hide splash = 0x%08x", (unsigned)sceSystemServiceHideSplashScreen());

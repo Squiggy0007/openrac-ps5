@@ -6,6 +6,7 @@
  * folder to its place it is written there as one file, levels.pack. Below a folder with such a file, its contents answer.
  * Files made later in such a folder are ordinary ones on the disk and come before the pack's. */
 #include "pack.h"
+#define LINK_NAME "disc.link"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -272,10 +273,10 @@ static ssize_t from_pack(handle *h, void *to, size_t want, off_t pos)
     if ((size_t)pos >= n->size) return 0;
     if (want > n->size - (size_t)pos) want = n->size - (size_t)pos;
     if (!n->in) { memcpy(to, n->data + pos, want); return (ssize_t)want; }
-    if (want >= NEAR) return __real_pread(n->in->fd, to, want, (off_t)n->at + pos);
+    if (want >= (n->size > 64 * NEAR ? NEAR / 8 : NEAR)) return __real_pread(n->in->fd, to, want, (off_t)n->at + pos);
     /* small reads come from a piece of the pack read at once */
     if (!(h->near_n && pos >= h->near_at && (size_t)(pos - h->near_at) + want <= h->near_n)) {
-        const size_t size = n->size < NEAR ? n->size : NEAR;
+        const size_t size = n->size < NEAR ? n->size : n->size > 64 * NEAR ? NEAR / 8 : NEAR;
         if (!h->near && !(h->near = malloc(size))) return __real_pread(n->in->fd, to, want, (off_t)n->at + pos);
         h->near_at = n->size <= NEAR ? 0 : pos;
         const size_t left = n->size - (size_t)h->near_at;
@@ -405,7 +406,7 @@ int __wrap_unlink(const char *path)
     if (n && n->dir) { errno = EPERM; r = -1; }
     else if (n) { drop(n); r = 0; }
     else if (kind == 1) { errno = ENOENT; r = -1; }
-    else if (kind == 2 && !strcmp(p + m->len, "/" PACK_NAME)) unmount(m);
+    else if (kind == 2 && (!strcmp(p + m->len, "/" PACK_NAME) || !strcmp(p + m->len, "/" LINK_NAME))) unmount(m);
     let();
     return r == 1 ? __real_unlink(path) : r;
 }
@@ -474,7 +475,7 @@ static void hide(const char *dir, int top)
     DIR *d = __real_opendir(dir);
     if (!d) return;
     for (struct dirent *e; (e = __real_readdir(d));) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || (top && !strcmp(e->d_name, PACK_NAME))) continue;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || (top && (!strcmp(e->d_name, PACK_NAME) || !strcmp(e->d_name, LINK_NAME)))) continue;
         char p[1400];
         struct stat st;
         snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
@@ -485,12 +486,59 @@ static void hide(const char *dir, int top)
     __real_closedir(d);
 }
 
+static void hide(const char *dir, int top);
+static int mount_link(const char *dir, const char *link, time_t when, mount *old)
+{
+    struct stat st;
+    int fd = __real_open(link, O_RDONLY);
+    const size_t most = 1 << 18;
+    char *text = malloc(most + 1);
+    const ssize_t n = fd < 0 || !text ? -1 : __real_pread(fd, text, most, 0);
+    if (fd >= 0) __real_close(fd);
+    if (old) unmount(old);
+    if (n <= 0) { free(text); return 0; }
+    text[n] = 0;
+    char *line = strchr(text, '\n');
+    if (line) *line++ = 0;
+    if (__real_stat(text, &st) != 0 || (fd = __real_open(text, O_RDONLY)) < 0) { free(text); return 0; }
+    mount *m = calloc(1, sizeof *m);
+    if (!m) { free(text); __real_close(fd); return 0; }
+    m->root = strdup(dir); m->len = strlen(dir); m->fd = fd; m->when = when;
+    m->next = g_mounts; g_mounts = m;
+    node *top = add(dir, NULL, 1, m);
+    char name[1200];
+    snprintf(name, sizeof name, "%s/disc.iso", dir);
+    node *d = top ? add(name, top, 0, m) : NULL;
+    if (!d) { free(text); unmount(m); return 0; }
+    d->size = (size_t)st.st_size;
+    d->when = st.st_mtime;
+    while (line && *line) {
+        char *end = strchr(line, '\n'), *a, *b;
+        if (end) *end++ = 0;
+        const unsigned long long at = strtoull(line, &a, 10), size = *a == '\t' ? strtoull(a + 1, &b, 10) : 0;
+        if (*a == '\t' && *b == '\t' && at <= d->size && size <= d->size - at && strlen(b + 1) < 200) {
+            snprintf(name, sizeof name, "%s/%s", dir, b + 1);
+            node *up = top;
+            for (char *s = name + m->len + 1; up && (s = strchr(s, '/')); s++) { *s = 0; node *f = find(name); up = f ? f : add(name, up, 1, m); *s = '/'; }
+            node *f = up && !find(name) ? add(name, up, 0, m) : NULL;
+            if (f) { f->at = at; f->size = (size_t)size; }
+        }
+        line = end;
+    }
+    free(text);
+    root_add(dir);
+    hide(dir, 1);
+    return 1;
+}
+
 static int mount_held(const char *dir)
 {
     char p[1200];
     struct stat st;
     mount *old = NULL;
     for (mount *m = g_mounts; m; m = m->next) if (!strcmp(m->root, dir)) old = m;
+    snprintf(p, sizeof p, "%s/" LINK_NAME, dir);
+    if (__real_stat(p, &st) == 0) return mount_link(dir, p, st.st_mtime, old);
     snprintf(p, sizeof p, "%s/" PACK_NAME, dir);
     if (__real_stat(p, &st) != 0) { if (old) unmount(old); return 0; }
     if (old && old->when == st.st_mtime) return 1;
