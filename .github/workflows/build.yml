@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs: {commit: "${{ steps.w.outputs.commit }}", build: "${{ steps.w.outputs.build }}"}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - id: w
         env: {ASKED: "${{ inputs.openrac }}", EVENT: "${{ github.event_name }}"}
         run: |
@@ -35,7 +35,7 @@ jobs:
       EXTRA: -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       EXTRA_HOST: -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Packages
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
@@ -53,22 +53,22 @@ jobs:
           key: kit-${{ hashFiles('pins.sh', 'build.sh') }}-2
           restore-keys: kit-
       - name: PS5 kit
-        run: ./build.sh kit
+        run: .github/step.sh ./build.sh kit
       - name: Tidy the kit
         if: steps.kit.outputs.cache-hit != 'true'
         run: rm -rf work/PS5_Vulkan/.deps/work/*-build* work/PS5_Mesa work/PS5_PayloadSDK
       - name: Sources
-        run: ./build.sh sources
+        run: .github/step.sh ./build.sh sources
       - uses: actions/cache@v4
         with: {path: .ccache, key: "cc-${{ github.run_id }}", restore-keys: cc-}
       - name: Shader compiler
-        run: ./build.sh tools
+        run: .github/step.sh ./build.sh tools
       - name: Game 1
-        run: ./build.sh games rac1-ntsc
+        run: .github/step.sh ./build.sh games rac1-ntsc
       - name: Game 2
-        run: ./build.sh games rac2-ntsc rac2-ntsc2
+        run: .github/step.sh ./build.sh games rac2-ntsc rac2-ntsc2
       - name: Game 3
-        run: ./build.sh games rac3-ntsc
+        run: .github/step.sh ./build.sh games rac3-ntsc
       - name: Symbols
         if: always()
         run: mkdir -p symbols; for f in work/ps5/openrac-*.ps5; do [ -d "$f" ] && cp "$f/llvm-pie.elf" "symbols/$(basename "$f" .ps5).elf"; done; ls -la symbols work/dist/* || true
