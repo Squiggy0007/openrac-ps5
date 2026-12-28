@@ -67,6 +67,7 @@ private:
     void toast(std::string text, bool bad = false);
     void look_for_update(bool asked);  // on a thread; asked: the player did, and is told either way
     void get_update();
+    void get_art();  // on a thread, quietly: what is missing
     void unlock_games();
     void go(Page p);
     void pick(int game);
@@ -115,6 +116,13 @@ private:
     std::atomic<int> m_checking{0};  // 1: on its thread; 2: done, to be read
     update::Release m_checked;
     std::string m_checked_error;
+    // the games' pictures (art.h)
+    bool m_art_wanted = true, m_art_all = false;
+    double m_art_looked = -100;
+    std::thread m_artist;
+    std::atomic<int> m_art_came{0};
+    std::atomic<bool> m_art_busy{false}, m_art_stop{false};
+    int m_art_seen = 0;
     int m_found_clicks = 0;
     double m_found_at = -100;
 

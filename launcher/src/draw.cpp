@@ -172,10 +172,14 @@ void Canvas::quad(SDL_Texture* t, float x, float y, float w, float h, Colour c, 
     SDL_RenderTexture(m_renderer, t, from, &to);
 }
 
+void Canvas::look_again() { std::erase_if(m_pictures, [](const auto& p) { return !p.second; }); }
+
 bool Canvas::picture(const std::string& name, float x, float y, float w, float h, float alpha, float across) {
     const auto [it, first] = m_pictures.try_emplace(name, nullptr);
     if (first) {
-        if (SDL_Surface* s = SDL_LoadPNG((m_art + name + ".png").c_str())) {
+        SDL_Surface* s = SDL_LoadPNG((m_art + name + ".png").c_str());
+        if (!s && !m_art_more.empty()) s = SDL_LoadPNG((m_art_more + name + ".png").c_str());
+        if (s) {
             it->second = SDL_CreateTextureFromSurface(m_renderer, s);
             SDL_DestroySurface(s);
             m_sent++;

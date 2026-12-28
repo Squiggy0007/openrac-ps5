@@ -15,6 +15,10 @@ Size Matters is locked, as in OpenRAC: press Triangle five times quickly in the 
 The launcher looks for a newer version when it starts and installs it from Settings, Updates. *Stable* gets the builds that were played and found good, *Latest* every build.
 Each finished build of `main` becomes a release (`.github/publish.sh`); the workflow *Stable* makes one of them the stable one. The first version is installed by hand, from the releases.
 
+## Artwork
+
+The app holds none of the games' pictures. Each player's launcher fetches them after the installation, by itself: the backgrounds from [SteamGridDB](https://www.steamgriddb.com), the discs from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com), the ones OpenRAC's own launcher shows. The art is Sony Interactive Entertainment's, Insomniac Games' and High Impact Games'. Settings, Artwork turns it off; your own PNGs can be put in `/data/openrac/launcher/art`.
+
 **No game files are included or downloaded.** You need your own discs.
 
 **Early test builds.** Not affiliated with OpenRAC, Sony Interactive Entertainment or Insomniac Games.

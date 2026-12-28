@@ -41,7 +41,7 @@ add_library(openrac_launcher_core STATIC src/net.cpp src/update.cpp src/json.cpp
 target_include_directories(openrac_launcher_core PUBLIC src)
 target_compile_options(openrac_launcher_core PRIVATE -Wall -Wextra)
 target_link_libraries(openrac_launcher_core PRIVATE mbedtls)
-add_library(openrac_launcher_ui STATIC src/draw.cpp src/app.cpp)
+add_library(openrac_launcher_ui STATIC src/draw.cpp src/art.cpp src/app.cpp)
 target_link_libraries(openrac_launcher_ui PUBLIC openrac_launcher_core SDL3::SDL3-static)
 target_compile_options(openrac_launcher_ui PRIVATE -Wall -Wextra)
 add_executable(openrac-launcher src/main.cpp)

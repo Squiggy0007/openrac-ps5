@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app.h"
 
+#include "art.h"
+
 #include <cerrno>
 #include <cstring>
 #include <dirent.h>
@@ -74,6 +76,9 @@ App::App(Library& library, Canvas& canvas) : m_library(library), c(canvas), m_im
     m_here = update::here(library.paths());
     m_channel = update::channel(library.paths());
     if (m_channel != "off") look_for_update(false);
+    c.more_pictures(art::folder(library.paths()));
+    m_art_wanted = art::wanted(library.paths());
+    if (m_art_wanted) get_art();
     // Levels that stopped or failed runs left (extract.py names their folders .VERSION-...): removed bit by bit beside
     // everything else, as the console takes minutes for their thousands of files. Listed now, before a job makes its own.
     std::vector<std::string> left;
@@ -111,6 +116,7 @@ App::App(Library& library, Canvas& canvas) : m_library(library), c(canvas), m_im
 App::~App() {
     m_leaving = true;
     if (m_checker.joinable()) m_checker.join();
+    if (m_artist.joinable()) m_artist.join();
     if (m_sweeper.joinable()) m_sweeper.join();
 }
 
@@ -249,6 +255,20 @@ void App::look_for_update(bool asked) {
         m_checked = update::newest(m_library.paths(), channel, [this] { return !m_leaving; }, m_checked_error);
         host_log(("updates, " + channel + ": " + (m_checked.build.empty() ? m_checked_error.empty() ? "nothing published" : m_checked_error : "build " + m_checked.build)).c_str());
         m_checking = 2;
+    });
+}
+
+void App::get_art() {
+    if (m_art_busy) return;
+    if (m_artist.joinable()) m_artist.join();
+    m_art_stop = false;
+    if (art::complete(m_library.paths())) return;
+    m_art_busy = true;
+    m_artist = std::thread([this] {
+        std::string error;
+        const int missing = art::fetch(m_library.paths(), [this] { return !m_leaving && !m_art_stop; }, [this] { m_art_came++; }, error);
+        if (missing) host_log(("artwork: " + std::to_string(missing) + " not there yet, " + (error.empty() ? "stopped" : error)).c_str());
+        m_art_busy = false;
     });
 }
 
@@ -1272,6 +1292,25 @@ void App::settings_page() {
         }
     }
     {
+        const float h = 200;
+        if (m_now - m_art_looked > 1) { m_art_looked = m_now; m_art_all = art::complete(m_library.paths()); }
+        const bool all = m_art_all;
+        panel(x, y, w, h);
+        c.icon(kDownload, x + 30, y + 24, 34, kAmber);
+        c.text(Font::SemiBold, 27, x + 80, y + 41, "Artwork", kText);
+        c.text(Font::Regular, 22, x + w - 30, y + 41, all ? "All there" : m_art_busy ? "Getting it\xe2\x80\xa6" : "Not all there", all ? kOk : kSoft, Align::Right);
+        c.text(Font::Regular, 23, x + 30, y + 88, "The games\xe2\x80\x99 pictures come from SteamGridDB and the LaunchBox Games Database. They are Sony\xe2\x80\x99s and the studios\xe2\x80\x99.", kBody, Align::Left, w - 60);
+        float bx = x + 30;
+        bx += button("art", bx, y + h - 82, std::string("Get it by itself: ") + (m_art_wanted ? "On" : "Off"), kGear, [this] {
+            std::string error;
+            if (!art::set_wanted(m_library.paths(), !m_art_wanted, error)) { toast(error, true); return; }
+            m_art_wanted = !m_art_wanted;
+            if (m_art_wanted) get_art(); else m_art_stop = true;
+        }, 0, 58) + 16;
+        if (!all) button("art-now", bx, y + h - 82, "Try again", kRefresh, [this] { get_art(); }, m_art_busy ? 3 : 0, 58);
+        y += h + 28;
+    }
+    {
         const float line = 56, h = 172 + std::max(1.f, float(m_found.size())) * line + 86;
         panel(x, y, w, h);
         c.icon(kFolder, x + 30, y + 24, 34, kAmber);
@@ -1409,6 +1448,7 @@ void App::paint(double now) {
             toast("Build " + m_new.build + " is available. Get it in Settings.");
         } else if (m_update_asked) toast(m_update_known ? "This is the newest version." : "The check did not work: " + m_update_error, !m_update_known);
     }
+    if (m_art_came != m_art_seen) { m_art_seen = m_art_came; c.look_again(); }
     if (m_jobs.ended() != m_seen_jobs) { m_seen_jobs = m_jobs.ended(); ended(); }
     if (m_images.changes() != m_seen_images) { m_seen_images = m_images.changes(); refresh(); }
     if (now - m_looked > 6 && !m_images.looking()) { m_looked = now; m_images.look(); }
