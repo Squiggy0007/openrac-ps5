@@ -53,6 +53,7 @@ jobs:
           key: kit-${{ hashFiles('pins.sh', 'build.sh') }}-2
           restore-keys: kit-
       - name: PS5 kit
+        env: {CCACHE_DISABLE: '1', CCACHE_COMPILERTYPE: auto}
         run: .github/step.sh ./build.sh kit
       - name: Tidy the kit
         if: steps.kit.outputs.cache-hit != 'true'

@@ -150,7 +150,16 @@ static void leave(int seconds)
     sceSystemServiceLoadExec("exit", NULL);
     nanosleep(&ten, NULL);
 }
-static void at_end(void) { say("finished"); leave(0); }
+static void at_end(void) { say("finished"); leave(1); }
+
+void __real_exit(int code) __attribute__((noreturn));
+void __wrap_exit(int code) __attribute__((noreturn));
+void __wrap_exit(int code)
+{
+    say("exit code %d", code);
+    if (code) toast("OpenRAC stopped with an error. Please send start.txt and stderr.txt from /data/openrac");
+    __real_exit(code);
+}
 
 /* ---- which game */
 /* set by link.sh from the program's name, openrac-<game>-<version>, as OpenRAC names its own */

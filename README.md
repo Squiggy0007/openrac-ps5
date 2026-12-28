@@ -14,6 +14,10 @@ OpenRAC's own code is used as it is, with [a few lines](patches/openrac.patch) f
 - `patches/sdl.patch`: display, sound and controllers for SDL 3
 - `build.sh`: builds everything from the sources at the commits in `pins.sh`
 
+## Icon
+
+The icon is OpenRAC's own app icon.
+
 ## Built on
 
 - [OpenRAC](https://github.com/OpenRAC/OpenRAC) and its decompilation projects

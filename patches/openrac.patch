@@ -121,6 +121,34 @@ index 96054a9..c206e5a 100644
      parts.device = taunter::make_sdl_device();
  #else
      parts.device = taunter::make_miniaudio_device(plays_to_nobody());
+diff --git a/port/platform/gpu_driver.cpp b/port/platform/gpu_driver.cpp
+index 52b035e..56c2928 100644
+--- a/port/platform/gpu_driver.cpp
++++ b/port/platform/gpu_driver.cpp
+@@ -8,6 +8,11 @@
+ 
+ #if !defined(__ANDROID__)
+ 
++#if defined(OPENRAC_PS5)
++// The PS5's driver is linked into the program: its vkGetInstanceProcAddr.
++extern "C" const void* ps5_vk_get_instance_proc_addr(void);
++#endif
++
+ namespace openrac::platform {
+ 
+ const GpuDriver& prepare_gpu_driver() {
+@@ -17,7 +22,11 @@ const GpuDriver& prepare_gpu_driver() {
+ }
+ 
+ void* custom_vulkan_get_instance_proc_addr() {
++#if defined(OPENRAC_PS5)
++    return const_cast<void*>(ps5_vk_get_instance_proc_addr());
++#else
+     return nullptr;
++#endif
+ }
+ 
+ }  // namespace openrac::platform
 diff --git a/port/runtime/memory.cpp b/port/runtime/memory.cpp
 index 837b51f..e86d5ee 100644
 --- a/port/runtime/memory.cpp

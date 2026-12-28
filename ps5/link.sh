@@ -48,7 +48,7 @@ printf 'int ps5_import_count(void) { return 0; }\nconst char *ps5_import_null(in
 ELF="$BUILD/llvm-pie.elf"
 link_app() {
   "$LLD" -T "$NATIVE/ps5-pie.ld" --eh-frame-hdr --allow-multiple-definition --no-dynamic-linker -z nodynamic-undefined-weak --gc-sections -u _Unwind_Backtrace \
-    --wrap=ioctl --wrap=write --wrap=writev --wrap=clock_gettime --wrap=pthread_set_name_np --wrap=sigaction "${radv_link_flags[@]}" \
+    --wrap=ioctl --wrap=write --wrap=writev --wrap=clock_gettime --wrap=pthread_set_name_np --wrap=sigaction --wrap=exit "${radv_link_flags[@]}" \
     --version-script "$NATIVE/app-symbols.map" --exclude-libs=ALL --error-limit=0 -L "$BUILD/obj" -e _start -o "$ELF" \
     "${RUNTIME[@]}" "${OBJS[@]}" "$@" "${STUBS[@]}" --start-group "${GAME[@]}" "$BUILD/obj/libshim.a" --end-group \
     "$SYSROOT/lib/libc++.a" "$SYSROOT/lib/libc++abi.a" "$SYSROOT/lib/libunwind.a" "${radv_link_inputs[@]}" \
