@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - id: kit
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: |
             work/PS5_Vulkan
@@ -53,7 +53,7 @@ jobs:
         run: rm -rf work/PS5_Vulkan/.deps/work/*-build* work/PS5_Mesa work/PS5_PayloadSDK
       - name: Keep the kit
         if: steps.kit.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: |
             work/PS5_Vulkan
@@ -78,7 +78,7 @@ jobs:
       - run: echo "${{ needs.which.outputs.version }}" > ps5/VERSION
       - name: Packages
         run: .github/packages.sh
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v5
         with:
           path: |
             work/PS5_Vulkan
@@ -87,19 +87,19 @@ jobs:
           fail-on-cache-miss: true
       - name: Sources
         run: .github/step.sh ./build.sh sources
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v5
         with: {path: .ccache, key: "cc-${{ matrix.game }}-${{ github.run_id }}", restore-keys: "cc-${{ matrix.game }}-"}
       - name: Shader compiler
         run: .github/step.sh ./build.sh tools
       - name: Game
         run: .github/step.sh ./build.sh games ${{ matrix.game }}
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v5
         if: always()
         with: {path: .ccache, key: "cc-${{ matrix.game }}-${{ github.run_id }}"}
       - run: mkdir -p out symbols; cp work/ps5/openrac-${{ matrix.game }} out/; cp work/ps5/openrac-${{ matrix.game }}.ps5/llvm-pie.elf symbols/${{ matrix.game }}.elf
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with: {name: "game-${{ matrix.game }}", path: out, retention-days: 3}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with: {name: "symbols-${{ matrix.game }}", path: symbols, retention-days: 30}
   app:
     needs: [which, game]
@@ -117,7 +117,7 @@ jobs:
       - run: echo "${{ needs.which.outputs.version }}" > ps5/VERSION
       - name: Packages
         run: .github/packages.sh
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v5
         with:
           path: |
             work/PS5_Vulkan
@@ -126,26 +126,26 @@ jobs:
           fail-on-cache-miss: true
       - name: Sources
         run: .github/step.sh ./build.sh sources
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v5
         with: {path: .ccache, key: "cc-app-${{ github.run_id }}", restore-keys: cc-app-}
       - name: Shader compiler
         run: .github/step.sh ./build.sh tools
       - name: Python
         env: {CCACHE_DISABLE: '1'}
         run: .github/step.sh ./build.sh python
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with: {pattern: game-*, path: games, merge-multiple: true}
       - run: mkdir -p work/ps5; cp games/* work/ps5/; ls -la work/ps5
       - name: Launcher and app
         env: {OPENRAC_STORE: '1'}     # what is public carries none of Sony's or the studios' pictures (ps5/package.sh)
         run: .github/step.sh ./build.sh app rac1-ntsc rac2-ntsc rac2-ntsc2 rac3-ntsc rac5-ntsc
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v5
         if: always()
         with: {path: .ccache, key: "cc-app-${{ github.run_id }}"}
       - run: mkdir -p symbols; cp work/launcher/openrac-launcher.ps5/llvm-pie.elf symbols/launcher.elf
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with: {name: OpenRAC-PS5, path: "work/dist/*"}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with: {name: symbols-launcher, path: symbols, retention-days: 30}
   publish:
     needs: [which, app]
@@ -154,7 +154,7 @@ jobs:
     env: {GH_TOKEN: "${{ github.token }}", V: "${{ needs.which.outputs.version }}", C: "${{ needs.which.outputs.commit }}"}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with: {name: OpenRAC-PS5, path: dist}
       # The channel Latest: launchers on it read update.json of the release "latest" (launcher/src/update.cpp).
       - run: .github/publish.sh build
