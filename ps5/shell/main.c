@@ -198,7 +198,7 @@ int main(void)
     say("%d system functions checked, %d missing", ps5_import_count(), missing);
     say("graphics init = 0x%08x", (unsigned)sceAgcInit(8));
 
-    char data[200], file[300], levels[300], program[64];
+    char data[200], file[300], levels[300], probes[300], program[64];
     snprintf(data, sizeof data, DATA_DIR "/active/%s/data", GAME);
     snprintf(file, sizeof file, "%s/iso_data/%s/sectors.tsv", data, GAME);
     snprintf(levels, sizeof levels, "%s/port/%s", data, GAME_VERSION);
@@ -223,6 +223,9 @@ int main(void)
     static struct run r;
     char *a[] = {program, "--data", data, "--window", "--levels", levels};
     for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) r.argv[r.argc++] = a[i];
+    /* the enhanced lighting OpenRAC's launcher prepares, passed on as it does */
+    snprintf(probes, sizeof probes, "%s/probes/%s", data, GAME_VERSION);
+    if (exists(probes)) { r.argv[r.argc++] = "--probes"; r.argv[r.argc++] = strdup(probes); }
     /* the game on a thread with a large stack: its own functions nest deeper than the main thread allows */
     pthread_attr_t at;
     pthread_t t;

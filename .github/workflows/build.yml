@@ -6,7 +6,7 @@ on:
     inputs:
       openrac: {description: "OpenRAC commit or branch (empty: the pinned one)", default: ""}
 permissions: {contents: read}
-concurrency: {group: build, cancel-in-progress: true}
+concurrency: {group: build, cancel-in-progress: false}
 jobs:
   which:
     runs-on: ubuntu-24.04
@@ -45,7 +45,7 @@ jobs:
           for t in clang clang++ ld.lld llvm-ar llvm-ranlib llvm-nm llvm-readelf llvm-objcopy llvm-objdump llvm-strip llvm-config; do sudo ln -sf "/usr/lib/llvm-18/bin/$t" "/usr/local/bin/$t"; done
           sudo python3 -m pip install --break-system-packages -q meson==1.13.1 mako pyyaml packaging jinja2
       - id: kit
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             work/PS5_Vulkan
@@ -58,9 +58,17 @@ jobs:
       - name: Tidy the kit
         if: steps.kit.outputs.cache-hit != 'true'
         run: rm -rf work/PS5_Vulkan/.deps/work/*-build* work/PS5_Mesa work/PS5_PayloadSDK
+      - name: Keep the kit
+        if: steps.kit.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            work/PS5_Vulkan
+            work/RUFFLE5
+          key: ${{ steps.kit.outputs.cache-primary-key }}
       - name: Sources
         run: .github/step.sh ./build.sh sources
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with: {path: .ccache, key: "cc-${{ github.run_id }}", restore-keys: cc-}
       - name: Shader compiler
         run: .github/step.sh ./build.sh tools
@@ -70,6 +78,9 @@ jobs:
         run: .github/step.sh ./build.sh games rac2-ntsc rac2-ntsc2
       - name: Game 3
         run: .github/step.sh ./build.sh games rac3-ntsc
+      - uses: actions/cache/save@v4
+        if: always()
+        with: {path: .ccache, key: "cc-${{ github.run_id }}"}
       - name: Symbols
         if: always()
         run: mkdir -p symbols; for f in work/ps5/openrac-*.ps5; do [ -d "$f" ] && cp "$f/llvm-pie.elf" "symbols/$(basename "$f" .ps5).elf"; done; ls -la symbols work/dist/* || true
