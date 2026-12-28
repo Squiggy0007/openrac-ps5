@@ -1,0 +1,188 @@
+diff --git a/port/cmake/Dependencies.cmake b/port/cmake/Dependencies.cmake
+index c1d4af9..06a70b8 100644
+--- a/port/cmake/Dependencies.cmake
++++ b/port/cmake/Dependencies.cmake
+@@ -73,7 +73,7 @@ else()
+     set(SDL_HIDAPI OFF CACHE BOOL "" FORCE)
+   endif()
+   # The sound plays through miniaudio (taunter/output/), but on iOS. Android's Java side of SDL calls into this part.
+-  if(NOT OPENRAC_IOS AND NOT ANDROID)
++  if(NOT OPENRAC_IOS AND NOT ANDROID AND NOT PS5)
+     set(SDL_AUDIO OFF CACHE BOOL "" FORCE)
+   endif()
+   set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+diff --git a/port/cmake/Window.cmake b/port/cmake/Window.cmake
+index 89075d2..0202f63 100644
+--- a/port/cmake/Window.cmake
++++ b/port/cmake/Window.cmake
+@@ -90,7 +90,7 @@ target_include_directories(openrac_platform PRIVATE "${PROJECT_SOURCE_DIR}/../sd
+ openrac_warnings(openrac_platform)
+ # The sound output (cmake/Taunter.cmake has the rest of Taunter).
+ # iOS plays through SDL: miniaudio needs an Objective-C build there.
+-if(OPENRAC_IOS)
++if(OPENRAC_IOS OR PS5)
+   add_library(openrac_taunter_output STATIC taunter/output/device_sdl.cpp)
+   target_link_libraries(openrac_taunter_output PUBLIC openrac_common openrac_sdl3 openrac_taunter)
+ else()
+diff --git a/port/common/system_info.cpp b/port/common/system_info.cpp
+index d0a74f0..d6fe4d0 100644
+--- a/port/common/system_info.cpp
++++ b/port/common/system_info.cpp
+@@ -21,6 +21,9 @@
+ #elif defined(__APPLE__)
+ #include <sys/sysctl.h>
+ #include <sys/utsname.h>
++#elif defined(OPENRAC_PS5)
++#include <ps5platform/kernel.h>
++#include <sys/utsname.h>
+ #else
+ #include <sys/sysinfo.h>
+ #include <sys/utsname.h>
+@@ -184,6 +187,8 @@ std::string os() {
+         device,
+         uname_text()
+     );
++#elif defined(OPENRAC_PS5)
++    return std::format("PlayStation 5 ({})", uname_text());
+ #else
+     // The distribution's own name for itself, and the kernel.
+     std::string name = file_value("/etc/os-release", "PRETTY_NAME", '=');
+@@ -220,6 +225,8 @@ std::string cpu() {
+ #elif defined(__APPLE__)
+     // The processor's name, as macOS gives it.
+     name = sysctl_text("machdep.cpu.brand_string");
++#elif defined(OPENRAC_PS5)
++    name = "AMD Zen 2 (PlayStation 5)";
+ #else
+ #if defined(__ANDROID__)
+     // The chip, where Android names it (12 on): "QTI SM8650".
+@@ -278,6 +285,9 @@ std::uint64_t memory_bytes() {
+     if (sysctlbyname("hw.memsize", &bytes, &size, nullptr, 0) == 0) {
+         return bytes;
+     }
++#elif defined(OPENRAC_PS5)
++    // The memory a title may use, not the console's.
++    return static_cast<std::uint64_t>(sceKernelGetDirectMemorySize());
+ #else
+     // totalram counts units of mem_unit bytes; it is widened first so the product cannot overflow a
+     // 32-bit long.
+@@ -309,6 +319,12 @@ std::uint64_t available_memory_bytes() {
+ 
+     // No such line gives an empty text, which strtoull reads as 0.
+     return std::strtoull(value.c_str(), nullptr, 10) * kKilobyte;
++#elif defined(OPENRAC_PS5)
++    std::int64_t start = 0;
++    std::size_t free = 0;
++
++    // The largest piece left, which is nearly all of it in a title.
++    return sceKernelAvailableDirectMemorySize(0, sceKernelGetDirectMemorySize(), 0, &start, &free) == 0 ? free : 0;
+ #else
+     return 0;
+ #endif
+diff --git a/port/game/common/mod_library.cpp b/port/game/common/mod_library.cpp
+index 3070088..4026f39 100644
+--- a/port/game/common/mod_library.cpp
++++ b/port/game/common/mod_library.cpp
+@@ -17,9 +17,9 @@
+ #include <string>
+ #include <sys/stat.h>
+ #include <unistd.h>
+-#if defined(__APPLE__)
+-#include <sys/mount.h>
++#if defined(__APPLE__) || defined(OPENRAC_PS5)
+ #include <sys/param.h>
++#include <sys/mount.h>
+ #elif !defined(__ANDROID__)
+ #include <sys/vfs.h>
+ #endif
+diff --git a/port/game/common/program/game_copy.cpp b/port/game/common/program/game_copy.cpp
+index 03ffc24..5b20018 100644
+--- a/port/game/common/program/game_copy.cpp
++++ b/port/game/common/program/game_copy.cpp
+@@ -36,6 +36,8 @@
+ #if defined(__linux__) || defined(__APPLE__)
+ #include <sys/resource.h>
+ #include <unistd.h>
++#elif defined(OPENRAC_PS5)
++#include <unistd.h>
+ #endif
+ 
+ #if defined(_WIN32)
+diff --git a/port/game/common/program/sound.cpp b/port/game/common/program/sound.cpp
+index 96054a9..c206e5a 100644
+--- a/port/game/common/program/sound.cpp
++++ b/port/game/common/program/sound.cpp
+@@ -503,7 +503,7 @@ void open_output(taunter::Timeline& timeline) {
+     const int ahead = ahead_ms();
+     taunter::OutputParts parts;
+ 
+-#if defined(OPENRAC_IOS)
++#if defined(OPENRAC_IOS) || defined(OPENRAC_PS5)
+     parts.device = taunter::make_sdl_device();
+ #else
+     parts.device = taunter::make_miniaudio_device(plays_to_nobody());
+diff --git a/port/runtime/memory.cpp b/port/runtime/memory.cpp
+index 837b51f..e86d5ee 100644
+--- a/port/runtime/memory.cpp
++++ b/port/runtime/memory.cpp
+@@ -38,6 +38,9 @@
+ #if defined(__ANDROID__)
+ #include <sys/syscall.h>
+ #endif
++#if defined(OPENRAC_PS5)
++#include <ps5platform/shm.h>
++#endif
+ #endif
+ 
+ // guest.h's globals for C: the reservation's base and main RAM's size, set once by Memory::create
+@@ -250,6 +253,50 @@ void Memory::map_all() {
+     );
+ }
+ 
++#elif defined(OPENRAC_PS5)
++
++// PS5: direct memory mapped into a reserved range. One allocation can be mapped at any number of
++// addresses, which is what main RAM's aliases need; anonymous memory has a small budget there.
++void Memory::map_all() {
++    // Maps a new object of `size` bytes at each of `views`.
++    const auto map = [this](std::uint32_t size, std::span<const gaddr> views) {
++        ps5_shm object{};
++
++        // Without its memory the game cannot run.
++        if (const int error = ps5_shm_create(size, &object); error != 0) {
++            log::fatalf("could not allocate {:#x} bytes of game memory: {:#x}", size, static_cast<unsigned>(error));
++        }
++
++        // Every view shows the same memory.
++        for (const gaddr view : views) {
++            void* at = nullptr;
++            const int error = ps5_shm_map(
++                &object, 0, object.bytes, m_base + view, PS5_SHM_READ | PS5_SHM_WRITE, PS5_SHM_FIXED, &at
++            );
++
++            // A view somewhere else is of no use.
++            if (error != 0 || at != m_base + view) {
++                log::fatalf("could not map game memory at {:#x}: {:#x}", view, static_cast<unsigned>(error));
++            }
++        }
++    };
++    void* base = nullptr;
++
++    // Without the 4 GB the game cannot run.
++    if (const int error = ps5_vrange_reserve(kReservation, nullptr, 0x10000, &base); error != 0) {
++        log::fatalf("could not reserve 4 GB of address space for game memory: {:#x}", static_cast<unsigned>(error));
++    }
++
++    m_base = static_cast<std::uint8_t*>(base);
++    map(m_ram_size, kRamViews);
++    m_aliases = true;
++
++    // Each plain region has memory of its own.
++    for (const Region& r : kPlainRegions) {
++        map(r.size, std::span(&r.address, 1));
++    }
++}
++
+ #else  // POSIX
+ 
+ namespace {
