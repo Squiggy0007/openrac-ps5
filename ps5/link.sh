@@ -20,13 +20,13 @@ VERSION="$(cat "$HERE/VERSION")"; id="$(basename "$TARGET")"; id="${id#openrac-}
 cc() { local s="$1" o="$2"; shift 2; "$TCC" -std=gnu11 "${T[@]}" "$@" -c "$s" -o "$BUILD/obj/$o.o"; }
 cc "$M1/shim/ps5_shim.c" shim -DPS5_TITLE -w; cc "$M1/shim/execinfo_stub.c" execinfo; cc "$HERE/shell/dl_stubs.c" dl
 "$AR" rcs "$BUILD/obj/libshim.a" "$BUILD"/obj/{shim,execinfo,dl}.o
-cc "$HERE/shell/main.c" main -DPORT_BUILD="\"$VERSION\"" "${KIND[@]}"; cc "$HERE/shell/libc_fixes.c" libc_fixes; cc "$HERE/shell/speed.c" speed -mavx2; cc "$HERE/shell/pack.c" pack; cc "$HERE/shell/disk_speed.c" disk_speed; cc "$HERE/kit/threads.c" kit_threads -I"$HERE/kit"; cc "$HERE/kit/cxa.c" kit_cxa -I"$HERE/kit"
+cc "$HERE/shell/main.c" main -DPORT_BUILD="\"$VERSION\"" "${KIND[@]}"; cc "$HERE/shell/libc_fixes.c" libc_fixes; cc "$HERE/shell/speed.c" speed -mavx2; cc "$HERE/shell/pack.c" pack; cc "$HERE/shell/disk_speed.c" disk_speed; cc "$HERE/shell/context.c" context; cc "$HERE/kit/threads.c" kit_threads -I"$HERE/kit"; cc "$HERE/kit/cxa.c" kit_cxa -I"$HERE/kit"
 (cd "$BUILD/obj" && "$AR" p "$SDK/target/lib/libps5platform.a" memstream.o > kit_memstream.o) && llvm-objcopy --redefine-sym __wrap_fclose=kit_fclose --redefine-sym __wrap_fflush=kit_fflush "$BUILD/obj/kit_memstream.o"   # pack.c calls it
 VKN="$VK/tooling/native"; [[ -f "$VKN/app_crt.cpp" ]] || VKN="$NATIVE"
 for f in app_crt app_cpp_runtime; do "$TCXX" -std=c++20 "${T[@]}" -fno-exceptions -fno-rtti -c "$VKN/$f.cpp" -o "$BUILD/obj/$f.o"; done
 "$AR" rcs "$BUILD/obj/libpthread.a" "$BUILD/obj/app_cpp_runtime.o"
 for f in libc_ext evo_dns malloc_shim; do cc "$NATIVE/stubs/$f.c" $f -w; done
-RUNTIME=("$BUILD"/obj/{malloc_shim,app_crt,app_cpp_runtime,libc_ext,evo_dns}.o); OBJS=("$BUILD"/obj/{main,speed,libc_fixes,pack,disk_speed,kit_threads,kit_cxa,kit_memstream}.o)
+RUNTIME=("$BUILD"/obj/{malloc_shim,app_crt,app_cpp_runtime,libc_ext,evo_dns}.o); OBJS=("$BUILD"/obj/{main,speed,libc_fixes,pack,disk_speed,context,kit_threads,kit_cxa,kit_memstream}.o)
 # OpenRAC's main becomes openrac_main
 GAME=(); for f in "${INPUTS[@]}"; do case "$f" in */game/common/main.cpp.o|*openrac-launcher.dir/src/main.cpp.o) llvm-objcopy --redefine-sym main=openrac_main "$f" "$BUILD/obj/openrac_main.o"; GAME+=("$BUILD/obj/openrac_main.o") ;; *) GAME+=("$f") ;; esac; done
 [[ -f "$BUILD/obj/openrac_main.o" ]] || die "OpenRAC's main.cpp.o is not among the inputs"
