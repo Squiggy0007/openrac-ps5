@@ -17,6 +17,6 @@ with zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_STORED) as z:
     for d, _, fs in sorted(os.walk(sys.argv[1])):
         for f in sorted(fs): z.write(os.path.join(d, f), os.path.relpath(os.path.join(d, f), sys.argv[1]))
 Q
-rm -rf "$L"; "$PY" -m compileall -q -s "$T" -p "" --invalidation-mode unchecked-hash "$T/extractor" "$T/tools" "$T/python" >/dev/null
+mv "$L" "$T/lib"; chmod -R a+rX "$T/lib"; "$PY" -m compileall -q -s "$T" -p "" --invalidation-mode unchecked-hash "$T/extractor" "$T/tools" "$T/python" >/dev/null
 if find "$T" -iname '*.iso' -o -iname '*.elf' -o -iname '*.wad' | grep .; then echo "game data in the tools folder" >&2; exit 1; fi
 du -sh "$T"; find "$T" -type f | wc -l

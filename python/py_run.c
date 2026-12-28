@@ -1,9 +1,17 @@
 /* OpenRAC's Python scripts, run inside the app (py_run.h). SPDX-License-Identifier: GPL-3.0-or-later */
 #include <Python.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef __FreeBSD__
+#include <sys/filio.h>
+#endif
+#include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 #include "py_run.h"
 
 #ifdef OPENRAC_PS5
@@ -81,6 +89,34 @@ static void say_status(PyStatus s)
     char b[400];
     snprintf(b, sizeof b, "Python could not start: %s: %s", s.func ? s.func : "?", s.err_msg ? s.err_msg : "?");
     if (g_line) g_line(g_user, b);
+    if (PyThreadState_GetUnchecked() && PyErr_Occurred()) {     /* why, for the log */
+        PyObject *e = PyErr_GetRaisedException(), *t = PyObject_Repr(e);
+        const char *u = t ? PyUnicode_AsUTF8(t) : NULL;
+        if (u && g_line) g_line(g_user, u);
+        PyErr_Clear();
+        if (e) { PyErr_SetRaisedException(e); PyErr_Print(); }
+        Py_XDECREF(t);
+    }
+}
+
+/* What the system answers for one file, step by step: written when Python cannot start. */
+static void probe(const char *root)
+{
+    char p[600], b[800], first[4] = {0};
+    struct stat st;
+    snprintf(p, sizeof p, "%s/python314.zip", root);
+    errno = 0; int r1 = stat(p, &st), e1 = errno;
+    errno = 0; int f = open(p, O_RDONLY | O_CLOEXEC), e2 = errno;
+    errno = 0; int g = f < 0 ? -9 : fcntl(f, F_GETFD), e3 = errno;
+    errno = 0; int c = f < 0 ? -9 : ioctl(f, FIOCLEX, NULL), e4 = errno;
+    errno = 0; long l = f < 0 ? -9 : (long)lseek(f, -22, SEEK_END), e5 = errno;
+    errno = 0; long n = f < 0 ? -9 : (long)read(f, first, 4), e6 = errno;
+    struct stat s2; memset(&s2, 0, sizeof s2);
+    errno = 0; int r7 = f < 0 ? -9 : fstat(f, &s2), e7 = errno;
+    if (f >= 0) close(f);
+    snprintf(b, sizeof b, "probe: stat %d/%d mode %o size %lld; open %d/%d; getfd %d/%d; cloexec %d/%d; seek %ld/%ld; read %ld/%ld %02x%02x%02x%02x; fstat %d/%d mode %o block %ld; wchar %d",
+             r1, e1, (unsigned)st.st_mode, (long long)st.st_size, f, e2, g, e3, c, e4, l, (long)e5, n, (long)e6, first[0] & 255, first[1] & 255, first[2] & 255, first[3] & 255, r7, e7, (unsigned)s2.st_mode, (long)s2.st_blksize, (int)sizeof(wchar_t));
+    if (g_line) g_line(g_user, b);
 }
 
 static PyStatus add_path(PyConfig *c, const char *root, const char *rest)
@@ -109,7 +145,7 @@ int py_run(const char *root, const char *script, int argc, const char *const *ar
     PyConfig_InitIsolatedConfig(&c);
     c.site_import = 0; c.write_bytecode = 0; c.install_signal_handlers = 0; c.pathconfig_warnings = 0; c.use_environment = 0; c.buffered_stdio = 0;
     c.module_search_paths_set = 1;
-    static const char *const places[] = {"/python314.zip", "/python", "/extractor", "/tools", "/lib-dynload"};
+    static const char *const places[] = {"/python314.zip", "/lib", "/python", "/extractor", "/tools", "/lib-dynload"};
     for (unsigned i = 0; i < sizeof places / sizeof places[0] && !PyStatus_Exception(s); i++) s = add_path(&c, root, places[i]);
     if (!PyStatus_Exception(s)) s = PyConfig_SetBytesString(&c, &c.program_name, "python3");
     if (!PyStatus_Exception(s)) s = PyConfig_SetBytesString(&c, &c.home, root);
@@ -120,7 +156,7 @@ int py_run(const char *root, const char *script, int argc, const char *const *ar
     if (!PyStatus_Exception(s)) s = PyConfig_SetBytesString(&c, &c.base_executable, exe);
     if (!PyStatus_Exception(s)) s = Py_InitializeFromConfig(&c);
     PyConfig_Clear(&c);
-    if (PyStatus_Exception(s)) { say_status(s); return 1; }
+    if (PyStatus_Exception(s)) { say_status(s); probe(root); return 1; }
 
     pthread_t w;
     g_running = 1;

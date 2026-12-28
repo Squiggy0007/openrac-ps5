@@ -16,6 +16,15 @@ open(sys.argv[2], 'w').write(s)
 PY
 # a file that is not there: the console has other errors for it than FileNotFoundError
 sed -i 's/except (FileNotFoundError, PermissionError):/except OSError:/' "$SRC/Modules/getpath.py"
+# whether a file stays open in a program this one starts: an app starts none, and the console refuses the question
+python3 - "$SRC/Python/fileutils.c" <<'PY'
+import re, sys
+s = open(sys.argv[1]).read()
+if "OPENRAC_PS5" not in s:
+    s, n = re.subn(r"(\n(?:static int\n)?(get|set)_inheritable\([^)]*\)\n\{\n)", lambda m: m[1] + "#ifdef OPENRAC_PS5\n    return 0;\n#endif\n", s)
+    assert n == 2, n
+    open(sys.argv[1], "w").write(s)
+PY
 cp "$OUT/configure-ps5" "$SRC/configure-ps5"; chmod +x "$SRC/configure-ps5"
 cat > "$OUT/config.site" <<'S'
 ac_cv_file__dev_ptmx=no
