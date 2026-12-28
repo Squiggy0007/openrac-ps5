@@ -7,7 +7,7 @@ OpenRAC's own code is used as it is, with [a few lines](patches/openrac.patch) f
 
 Put the `.iso` images of your own discs in `/data/openrac/iso`, open the app and choose Setup.
 
-Playable: Ratchet & Clank, Going Commando, Up Your Arsenal, and an early port of Size Matters (US discs). Deadlocked and Secret Agent Clank can be set up already, for when OpenRAC can play it.
+Playable: Ratchet & Clank, Going Commando, Up Your Arsenal, Deadlocked, and an early port of Size Matters (US discs). Secret Agent Clank can be set up already, for when OpenRAC can play it.
 Size Matters is locked, as in OpenRAC: press Triangle five times quickly in the launcher.
 
 ## Updates
