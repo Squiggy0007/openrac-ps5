@@ -149,7 +149,7 @@ GameState App::state_of(const Game& g) const {
         }
         s.kind = K::Levels;
         s.primary = true;
-        s.label = files_ready ? "Get levels and play" : "Unpack and play";
+        s.label = files_ready ? "Get Levels" : "Unpack";
         s.hint = files_ready ? "Reads the levels from your disc so the game can draw them, then starts the game. A few minutes and 1 GB, once."
                              : "Writes your disc's data out as the files the game reads, then gets the rest ready and starts it. A few minutes and about as much space as the disc, once.";
         s.status = files_ready ? "Needs its levels" : "Needs the disc's files";
@@ -314,8 +314,8 @@ void App::main_action() {
         }
         case K::Working: m_jobs.stop(); break;
         case K::Levels:
-            if (files::exists(m_library.paths().game_data(s.v->game) + "/iso_data/" + s.v->game + "/sectors.tsv")) read_levels(true);
-            else set_up(true);
+            if (files::exists(m_library.paths().game_data(s.v->game) + "/iso_data/" + s.v->game + "/sectors.tsv")) read_levels(false);
+            else set_up(false);
             break;
         case K::SetUp: case K::FindDisc: set_up(false); break;
         default: break;
