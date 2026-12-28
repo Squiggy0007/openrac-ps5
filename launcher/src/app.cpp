@@ -120,6 +120,15 @@ void App::read_page() {
     }
 }
 
+// OpenRAC writes active/<game>/data/crashes/crash-<date>_<time>.txt: the newest, if it came after the one put away last.
+std::string App::new_crash(const std::string& game) const {
+    std::string last;
+    for (const std::string& name : files::list(m_library.paths().game_data(game) + "/crashes"))
+        if (name.compare(0, 6, "crash-") == 0 && name.size() > 10 && name.compare(name.size() - 4, 4, ".txt") == 0) last = std::max(last, name);
+    const std::string seen = ini::read_value(files::read(m_library.paths().data + "/launcher/launcher.ini").value_or(""), "crash_seen_" + game).value_or("");
+    return last > seen ? last : "";
+}
+
 GameState App::state_of(const Game& g) const {
     GameState s;
     s.game = &g;
@@ -128,6 +137,8 @@ GameState App::state_of(const Game& g) const {
     const Action* play = v.action("play");
     const Action* levels = v.action("port-levels");
     s.set_up = m_library.installed(g.id);
+    if (play) s.warning = play->warning;
+    s.crash = new_crash(g.id);
     s.planned = !play || play->state == "planned";
     s.program = m_library.has_program(v);
     s.levels_ready = !levels || m_library.done(v, *levels);
@@ -206,8 +217,8 @@ GameState App::state_of(const Game& g) const {
     s.icon = kPlay;
     s.label = "Play";
     s.primary = true;
-    s.status = "Ready to play";
-    s.tone = T::Ok;
+    s.status = !s.crash.empty() ? "Crashed last time" : !s.warning.empty() ? "Early and unstable" : "Ready to play";
+    s.tone = s.crash.empty() && s.warning.empty() ? T::Ok : T::Warn;
     return s;
 }
 
@@ -247,7 +258,8 @@ void App::pick(int game) {
     m_opened = m_now;
     read_page();
     std::string error;
-    files::write_whole(m_library.paths().data + "/launcher/launcher.ini", "game = " + here().game->id + "\n", error);
+    const std::string ini = m_library.paths().data + "/launcher/launcher.ini";
+    files::write_whole(ini, ini::with_value(files::read(ini).value_or(""), "game", here().game->id), error);
 }
 
 void App::play() {
@@ -348,7 +360,7 @@ void App::main_action() {
     switch (s.kind) {
         case K::Play: {
             const Action* a = s.v->action("play");
-            if (a && !a->warning.empty()) ask(s.game->title, a->warning, {{"Play", [this] { play(); }, true}, {"Cancel", [] {}}});
+            if (a && !a->warning.empty()) ask(s.game->title, a->warning, {{"Play anyway", [this] { play(); }, true}, {"Cancel", [] {}}});
             else play();
             break;
         }
@@ -602,8 +614,8 @@ void App::mark(float x, float y, float h, Colour ink) {
     c.fill({kLogoMark, std::end(kLogoMark)}, x, y, h, ink, kLogoMarkBox);
 }
 
-float App::notice(float x, float y, float w, const std::string& text, bool bad) {
-    const auto lines = c.wrap(Font::Regular, 24, text, w - 116);
+float App::notice(float x, float y, float w, const std::string& text, bool bad, float room) {  // room: kept free at its right
+    const auto lines = c.wrap(Font::Regular, 24, text, w - 116 - room);
     const float h = std::max(1.f, float(lines.size())) * 34 + 38;
     c.round(x, y, w, h, 12, kPanel.mix(bad ? kErr : kAmber, .09f));
     c.icon(bad ? kWarn : kInfo, x + 26, y + 36 - 16, 34, bad ? kErr : kAmber);
@@ -798,6 +810,26 @@ void App::games_page() {
     float y = kHeader + 40 - m_scroll;
 
     if (const Action* a = v.action("play"); a && !a->warning.empty() && !s.planned) y += notice(kLeft, y, kWide, a->warning, false) + 28;
+    if (!s.crash.empty() && !s.planned) {       // CrashNotice.svelte
+        std::string when;       // 12/27/2026 at 9:18 PM
+        if (int year, month, day, hour, minute; std::sscanf(s.crash.c_str(), "crash-%4d-%2d-%2d_%2d-%2d", &year, &month, &day, &hour, &minute) == 5) {
+            char t[80];
+            std::snprintf(t, sizeof t, "%d/%d/%d at %d:%02d %s", month, day, year, hour % 12 ? hour % 12 : 12, minute, hour < 12 ? "AM" : "PM");
+            when = t;
+        }
+        const float x = kRight - 26 - c.width(Font::SemiBold, 60 * .37f, "Dismiss") - 60 * .88f, top = y;
+        const float h = notice(kLeft, y, kWide, "The game crashed" + (when.empty() ? "" : " on " + when) + ". This is a problem in OpenRAC or its PS5 port, not something you did, and your saves are kept. The report helps to fix it: "
+            + m_library.paths().game_data(s.game->id) + "/crashes/" + s.crash, true, kRight - x + 20);
+        button("crash", x, top + (h - 60) / 2, "Dismiss", nullptr, [this] {
+            const GameState& now = here();
+            const std::string path = m_library.paths().data + "/launcher/launcher.ini";
+            std::string error;
+            if (!files::write_whole(path, ini::with_value(files::read(path).value_or(""), "crash_seen_" + now.game->id, now.crash), error)) toast(error, true);
+            m_focus[focus_key(1)] = "main";
+            refresh();
+        }, 0);
+        y += h + 28;
+    }
     if (mine && j.state == JobView::State::Failed) {
         y += notice(kLeft, y, kWide, (j.kind == "bake" ? "The lighting could not be prepared. " : "Setup did not finish. ") + (j.error.empty() ? "" : std::string(1, char(std::toupper((unsigned char)j.error[0]))) + j.error.substr(1)), true) + 28;
     }

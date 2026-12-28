@@ -138,7 +138,7 @@ static void crash_setup(void)
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = on_crash;
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
-    unlink(DATA_DIR "/crash.txt");
+    rename(DATA_DIR "/crash.txt", DATA_DIR "/before-crash.txt");
     int bad = sigaltstack(&ss, NULL) != 0;
     for (int s = 1; s < 32; s++) if (is_fault(s)) bad += __real_sigaction(s, &sa, NULL) != 0;
     say("crash report: %s", bad ? "not fully available" : "on");

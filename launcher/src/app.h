@@ -23,6 +23,8 @@ struct GameState {
     bool planned = false, program = false, levels_ready = false;
     std::string image;  // the one a set-up would read
     std::uint64_t needs = 0;
+    std::string warning;  // OpenRAC's own, for a game far from finished
+    std::string crash;    // the newest crash report the player has not put away
 };
 
 class App {
@@ -60,6 +62,7 @@ private:
     void change(const Setting& s, int by);
     void more();
     void ask(std::string title, std::string text, std::vector<Button> buttons, bool list = false);
+    std::string new_crash(const std::string& game) const;
     void toast(std::string text, bool bad = false);
     void go(Page p);
     void pick(int game);
@@ -76,7 +79,7 @@ private:
     void licences_page();
     void dialog();
     float job_strip(float x, float y, float w, const JobView& j);
-    float notice(float x, float y, float w, const std::string& text, bool bad);
+    float notice(float x, float y, float w, const std::string& text, bool bad, float room = 0);
     void panel(float x, float y, float w, float h, bool lit = false);
     void row(const std::string& id, float x, float y, float w, float h, std::function<void()> ok);
     bool item(const std::string& id, SDL_FRect at, std::function<void()> ok, std::function<void()> square = {}, std::function<void(int)> turn = {});
