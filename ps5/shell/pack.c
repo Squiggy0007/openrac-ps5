@@ -121,19 +121,23 @@ static int tidy(const char *path, char *out)
 static uint32_t hash_of(const char *s) { uint32_t h = 2166136261u; while (*s) h = (h ^ (uint8_t)*s++) * 16777619u; return (h ^ h >> 16) % HASH; }
 static node *find(const char *path) { for (node *n = g_hash[hash_of(path)]; n; n = n->same) if (!n->gone && !strcmp(n->path, path)) return n; return NULL; }
 
+/* Not strdup: the system library's own takes its memory from its private heap, a few MB that the system needs too. A file's name each time
+ * used it up at some 31 of Deadlocked's levels, with gigabytes free. malloc here is the kit's, in direct memory. */
+static char *copy_of(const char *s) { const size_t n = strlen(s) + 1; char *c = malloc(n); if (c) memcpy(c, s, n); return c; }
 __attribute__((weak)) void host_log(const char *);
-__attribute__((weak)) void openrac_memory(unsigned long long to[5]);      /* kit/malloc_launcher.c */
+struct ps5_heap_stats { uintptr_t base; size_t range, mapped, peak; unsigned segments; unsigned long long libc; unsigned arenas; };    /* ps5platform/heap.h */
+__attribute__((weak)) void ps5_heap_stats(struct ps5_heap_stats *);
 static void memory_text(char *t, size_t n)
 {
-    unsigned long long m[5] = {0};
-    if (openrac_memory) openrac_memory(m);
-    snprintf(t, n, "%llu MB taken from the system, %llu MB of it in blocks of which %llu MB are used, %llu refused, the last of %llu bytes", m[0], m[1], m[2], m[3], m[4]);
+    struct ps5_heap_stats m = {0};
+    if (ps5_heap_stats) ps5_heap_stats(&m);
+    snprintf(t, n, "%zu MB taken, %zu MB at most, %llu blocks from the system library; %u names made", m.mapped >> 20, m.peak >> 20, m.libc, g_number);
 }
 static void no_memory(void) { static int said; char t[240]; if (said++ || !host_log) return; memcpy(t, "memory: ", 8); memory_text(t + 8, sizeof t - 8); host_log(t); errno = ENOMEM; }
 static node *add(const char *path, node *parent, int dir, mount *in)
 {
     node *n = calloc(1, sizeof *n);
-    if (!n || !(n->path = strdup(path))) { free(n); no_memory(); errno = ENOMEM; return NULL; }     /* the console's malloc does not say it */
+    if (!n || !(n->path = copy_of(path))) { free(n); no_memory(); errno = ENOMEM; return NULL; }     /* the console's malloc does not say it */
     const uint32_t h = hash_of(path);
     n->dir = (uint8_t)dir; n->in = in; n->number = g_number++; n->when = in ? in->when : time(NULL);
     n->same = g_hash[h]; g_hash[h] = n;
@@ -485,10 +489,8 @@ static void put_index(struct out *o, node *n, size_t skip)      /* a folder befo
 static int g_written_fd;
 static uint64_t g_written_at;
 static char g_written_path[1200];
-__attribute__((weak)) void openrac_memory_back(void);
 static int write_pack(node *n, const char *dest)
 {
-    if (openrac_memory_back) openrac_memory_back();     /* the levels' interpreters have ended */
     char p[1200], to[1200];
     const int begun = n == g_spill_top;       /* most of it is in a file already */
     if (__real_mkdir(dest, 0777) != 0) { DIR *d = __real_opendir(dest); if (!d) return -1; int full = 0; for (struct dirent *e; (e = __real_readdir(d));) full |= strcmp(e->d_name, ".") && strcmp(e->d_name, ".."); __real_closedir(d); if (full) { errno = ENOTEMPTY; return -1; } }
@@ -751,7 +753,7 @@ static int mount_link(const char *dir, const char *link, time_t when, mount *old
     if (__real_stat(text, &st) != 0 || (fd = __real_open(text, O_RDONLY)) < 0) { free(text); return 0; }
     mount *m = calloc(1, sizeof *m);
     if (!m) { free(text); __real_close(fd); return 0; }
-    m->root = strdup(dir); m->len = strlen(dir); m->fd = fd; m->when = when;
+    m->root = copy_of(dir); m->len = strlen(dir); m->fd = fd; m->when = when;
     m->next = g_mounts; g_mounts = m;
     node *top = add(dir, NULL, 1, m);
     char name[1200];
@@ -803,7 +805,7 @@ static int mount_held(const char *dir)
     for (size_t d = 0; ok && d < len;) { const ssize_t r = __real_pread(fd, index + d, len - d, (off_t)(end[0] + d)); if (r <= 0) { ok = 0; WHY("%s: reading the index at %llu of %llu: %lld, error %d", p, (unsigned long long)d, (unsigned long long)len, (long long)r, errno); } else d += (size_t)r; }
     mount *m = ok ? calloc(1, sizeof *m) : NULL;
     if (!m) { free(index); __real_close(fd); return 0; }
-    m->root = strdup(dir); m->len = strlen(dir); m->fd = fd; m->when = st.st_mtime;
+    m->root = copy_of(dir); m->len = strlen(dir); m->fd = fd; m->when = st.st_mtime;
     m->next = g_mounts; g_mounts = m;
     node *top = add(dir, NULL, 1, m);
     size_t at = 0;
@@ -841,7 +843,7 @@ void pack_memory(const char *prefix)
     hold();
     int have = 0;
     for (int i = 0; i < g_memories; i++) have |= !strcmp(g_memory[i], prefix);
-    if (!have && g_memories < 8 && (g_memory[g_memories] = strdup(prefix))) { g_memories++; root_add(prefix); }
+    if (!have && g_memories < 8 && (g_memory[g_memories] = copy_of(prefix))) { g_memories++; root_add(prefix); }
     let();
 }
 
@@ -866,7 +868,7 @@ static int rename_paths(node *n, const char *from, const char *to)
 {
     char p[2200];
     snprintf(p, sizeof p, "%s%s", to, n->path + strlen(from));
-    char *path = strdup(p);
+    char *path = copy_of(p);
     if (!path) { errno = ENOMEM; return -1; }
     unhash(n);
     free(n->path);
