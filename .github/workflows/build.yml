@@ -65,7 +65,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      matrix: {game: [rac1-ntsc, rac2-ntsc, rac2-ntsc2, rac3-ntsc, rac4-ntsc, rac5-ntsc]}
+      matrix: {game: [rac1-ntsc, rac2-ntsc, rac2-ntsc2, rac3-ntsc, rac5-ntsc]}
     env:
       OPENRAC_COMMIT: ${{ needs.which.outputs.commit }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -137,7 +137,7 @@ jobs:
         with: {pattern: game-*, path: games, merge-multiple: true}
       - run: mkdir -p work/ps5; cp games/* work/ps5/; ls -la work/ps5
       - name: Launcher and app
-        run: .github/step.sh ./build.sh app rac1-ntsc rac2-ntsc rac2-ntsc2 rac3-ntsc rac4-ntsc rac5-ntsc
+        run: .github/step.sh ./build.sh app rac1-ntsc rac2-ntsc rac2-ntsc2 rac3-ntsc rac5-ntsc
       - uses: actions/cache/save@v4
         if: always()
         with: {path: .ccache, key: "cc-app-${{ github.run_id }}"}
