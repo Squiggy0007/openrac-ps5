@@ -2,6 +2,8 @@
  * The program's own main is linked as openrac_main. With LAUNCHER that is launcher/src/main.cpp, the app's eboot; else one of
  * OpenRAC's games, a program beside it that the launcher starts, with the arguments OpenRAC's launcher would give it.
  * The start-up order and system calls follow RUFFLE5's shell/main.c (GPL-3.0-or-later). */
+#include "pack.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -52,7 +54,8 @@ static int g_errfd = -1;
 ssize_t __real_write(int fd, const void *p, size_t n);
 ssize_t __real_writev(int fd, const struct iovec *v, int n);
 static int out_fd(int fd) { return (fd == 1 || fd == 2) && g_errfd >= 0 ? g_errfd : fd; }
-ssize_t __wrap_write(int fd, const void *p, size_t n) { return __real_write(out_fd(fd), p, n); }
+ssize_t pack_write(int fd, const void *p, size_t n);      /* pack.c */
+ssize_t __wrap_write(int fd, const void *p, size_t n) { const ssize_t packed = pack_write(fd, p, n); return packed != -2 ? packed : __real_write(out_fd(fd), p, n); }
 ssize_t __wrap_writev(int fd, const struct iovec *v, int n) { return __real_writev(out_fd(fd), v, n); }
 
 static int g_log = -1;
@@ -252,6 +255,17 @@ int main(int argc, char **argv)
         add("--data"); add(data); add("--window"); add("--levels"); add(levels);
         if (exists(probes)) { add("--probes"); add(probes); }
     }
+#endif
+#ifdef LAUNCHER
+    for (unsigned g = 0; g < sizeof games / sizeof games[0]; g++) {
+        char d[200], v[500];
+        snprintf(d, sizeof d, DATA_DIR "/active/%s/data/port", games[g]);
+        DIR *l = opendir(d);
+        for (struct dirent *e; l && (e = readdir(l));) if (e->d_name[0] != '.') { snprintf(v, sizeof v, "%s/%s", d, e->d_name); if (pack_mount(v)) say("levels in one file: %s", v); }
+        if (l) closedir(l);
+    }
+#else
+    for (int i = 0; i + 1 < g_run.argc; i++) if (!strcmp(g_run.argv[i], "--levels") && pack_mount(g_run.argv[i + 1])) say("levels in one file");
 #endif
     ps5_speed_start();
     say("hide splash = 0x%08x", (unsigned)sceSystemServiceHideSplashScreen());

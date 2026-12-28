@@ -20,13 +20,13 @@ VERSION="$(cat "$HERE/VERSION")"; id="$(basename "$TARGET")"; id="${id#openrac-}
 cc() { local s="$1" o="$2"; shift 2; "$TCC" -std=gnu11 "${T[@]}" "$@" -c "$s" -o "$BUILD/obj/$o.o"; }
 cc "$M1/shim/ps5_shim.c" shim -DPS5_TITLE -w; cc "$M1/shim/execinfo_stub.c" execinfo; cc "$HERE/shell/dl_stubs.c" dl
 "$AR" rcs "$BUILD/obj/libshim.a" "$BUILD"/obj/{shim,execinfo,dl}.o
-cc "$HERE/shell/main.c" main -DPORT_BUILD="\"$VERSION\"" "${KIND[@]}"; cc "$HERE/shell/libc_fixes.c" libc_fixes; cc "$HERE/shell/speed.c" speed -mavx2
+cc "$HERE/shell/main.c" main -DPORT_BUILD="\"$VERSION\"" "${KIND[@]}"; cc "$HERE/shell/libc_fixes.c" libc_fixes; cc "$HERE/shell/speed.c" speed -mavx2; cc "$HERE/shell/pack.c" pack; cc "$HERE/kit/threads.c" kit_threads -I"$HERE/kit"; cc "$HERE/kit/cxa.c" kit_cxa -I"$HERE/kit"
+(cd "$BUILD/obj" && "$AR" p "$SDK/target/lib/libps5platform.a" memstream.o > kit_memstream.o) && llvm-objcopy --redefine-sym __wrap_fclose=kit_fclose --redefine-sym __wrap_fflush=kit_fflush "$BUILD/obj/kit_memstream.o"   # pack.c calls it
 VKN="$VK/tooling/native"; [[ -f "$VKN/app_crt.cpp" ]] || VKN="$NATIVE"
 for f in app_crt app_cpp_runtime; do "$TCXX" -std=c++20 "${T[@]}" -fno-exceptions -fno-rtti -c "$VKN/$f.cpp" -o "$BUILD/obj/$f.o"; done
 "$AR" rcs "$BUILD/obj/libpthread.a" "$BUILD/obj/app_cpp_runtime.o"
 for f in libc_ext evo_dns malloc_shim; do cc "$NATIVE/stubs/$f.c" $f -w; done
-[[ "$id" == launcher ]] && cc "$HERE/shell/memory.c" malloc_shim -fno-builtin   # many threads at once: Python's
-RUNTIME=("$BUILD"/obj/{malloc_shim,app_crt,app_cpp_runtime,libc_ext,evo_dns}.o); OBJS=("$BUILD"/obj/{main,speed,libc_fixes}.o)
+RUNTIME=("$BUILD"/obj/{malloc_shim,app_crt,app_cpp_runtime,libc_ext,evo_dns}.o); OBJS=("$BUILD"/obj/{main,speed,libc_fixes,pack,kit_threads,kit_cxa,kit_memstream}.o)
 # OpenRAC's main becomes openrac_main
 GAME=(); for f in "${INPUTS[@]}"; do case "$f" in */game/common/main.cpp.o|*openrac-launcher.dir/src/main.cpp.o) llvm-objcopy --redefine-sym main=openrac_main "$f" "$BUILD/obj/openrac_main.o"; GAME+=("$BUILD/obj/openrac_main.o") ;; *) GAME+=("$f") ;; esac; done
 [[ -f "$BUILD/obj/openrac_main.o" ]] || die "OpenRAC's main.cpp.o is not among the inputs"
@@ -48,9 +48,11 @@ SDK_STUBS=(); for so in "$STUBDIR"/*.so; do case "$(basename "$so")" in libkerne
 mkdir -p "$BUILD/libc"; (cd "$BUILD/libc" && "$AR" x "$SYSROOT/lib/libc.a" && rm -f mman.o mount.o syscalls.o && "$AR" rcs "$BUILD/obj/libc_title.a" ./*.o)   # without its raw system calls
 printf 'int ps5_import_count(void) { return 0; }\nconst char *ps5_import_null(int i) { (void)i; return 0; }\n' > "$BUILD/obj/check0.c"; "$TCC" -O1 -fPIC -c "$BUILD/obj/check0.c" -o "$BUILD/obj/check0.o"
 ELF="$BUILD/llvm-pie.elf"
+PACKED=(); for f in open close read lseek pread fstat stat access mkdir rmdir unlink rename opendir readdir closedir fopen remove chmod ftruncate isatty fsync \
+  fread fwrite fseek fseeko ftell ftello rewind feof ferror clearerr fgetc getc ungetc fgets fileno setvbuf __srget; do PACKED+=("--wrap=$f"); done   # shell/pack.c
 link_app() {
   "$LLD" -T "$NATIVE/ps5-pie.ld" --eh-frame-hdr --allow-multiple-definition --no-dynamic-linker -z nodynamic-undefined-weak --gc-sections -u _Unwind_Backtrace \
-    --wrap=ioctl --wrap=write --wrap=writev --wrap=clock_gettime --wrap=pthread_set_name_np --wrap=sigaction --wrap=exit --wrap=lstat "${WRAPS[@]}" "${radv_link_flags[@]}" \
+    --wrap=ioctl --wrap=write --wrap=writev --wrap=clock_gettime --wrap=pthread_set_name_np --wrap=sigaction --wrap=exit --wrap=lstat "${PACKED[@]}" "${WRAPS[@]}" "${radv_link_flags[@]}" \
     --version-script "$NATIVE/app-symbols.map" --exclude-libs=ALL --error-limit=0 -L "$BUILD/obj" -e _start -o "$ELF" \
     "${RUNTIME[@]}" "${OBJS[@]}" "$@" "${STUBS[@]}" --start-group "${GAME[@]}" "$BUILD/obj/libshim.a" --end-group \
     "$SYSROOT/lib/libc++.a" "$SYSROOT/lib/libc++abi.a" "$SYSROOT/lib/libunwind.a" "${radv_link_inputs[@]}" \

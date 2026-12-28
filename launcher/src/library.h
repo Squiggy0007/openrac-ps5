@@ -72,7 +72,8 @@ std::optional<std::string> read(const std::string& path);
 bool write_whole(const std::string& path, const std::string& text, std::string& error);  // beside, then renamed
 Strings list(const std::string& dir);                                                     // names, sorted
 bool make_dirs(const std::string& path);
-bool remove_tree(const std::string& path, std::string& error);  // links are taken away, never followed
+// Links are taken away, never followed. go_on: asked before each file; false ends it.
+bool remove_tree(const std::string& path, std::string& error, const std::function<bool()>& go_on = {});
 std::uint64_t free_space(const std::string& path);              // 0: unknown
 }  // namespace files
 

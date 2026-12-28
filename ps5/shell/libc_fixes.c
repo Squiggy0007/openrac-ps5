@@ -93,8 +93,11 @@ long pathconf(const char *path, int name) { (void)path; if (name == _PC_PATH_MAX
 /* lstat(2): where an app is refused it, what stat() says (there are no links in an app's folders, nor in its /data). Linked with
  * --wrap=lstat. */
 int __real_lstat(const char *path, struct stat *st);
+int pack_lstat(const char *path, struct stat *st);     /* pack.c */
 int __wrap_lstat(const char *path, struct stat *st)
 {
+    const int packed = pack_lstat(path, st);
+    if (packed != 1) return packed;
     if (__real_lstat(path, st) == 0) return 0;
     if (errno == ENOENT || errno == ENOTDIR) return -1;
     return stat(path, st);

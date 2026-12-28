@@ -97,7 +97,18 @@ static PyObject *host_made(PyObject *self, PyObject *n)
     return PyLong_FromLong((g_made += add));
 }
 
-static PyMethodDef g_methods[] = {{"made", host_made, METH_O, NULL}, {"frame", host_frame, METH_O, NULL}, {"write", host_write, METH_O, NULL}, {"cancelled", host_cancelled, METH_NOARGS, NULL}, {"interrupt", host_interrupt, METH_O, NULL}, {NULL, NULL, 0, NULL}};
+/* What the scripts write below this prefix is kept in memory until its folder is renamed to its place (ps5/shell/pack.c). */
+__attribute__((weak)) void pack_memory(const char *prefix);
+static PyObject *host_memory(PyObject *self, PyObject *prefix)
+{
+    (void)self;
+    const char *p = PyUnicode_AsUTF8(prefix);
+    if (!p) return NULL;
+    if (pack_memory) pack_memory(p);
+    return PyBool_FromLong(pack_memory != NULL);
+}
+
+static PyMethodDef g_methods[] = {{"memory", host_memory, METH_O, NULL}, {"made", host_made, METH_O, NULL}, {"frame", host_frame, METH_O, NULL}, {"write", host_write, METH_O, NULL}, {"cancelled", host_cancelled, METH_NOARGS, NULL}, {"interrupt", host_interrupt, METH_O, NULL}, {NULL, NULL, 0, NULL}};
 static PyModuleDef_Slot g_slots[] = {{Py_mod_multiple_interpreters, Py_MOD_PER_INTERPRETER_GIL_SUPPORTED}, {0, NULL}};
 static struct PyModuleDef g_module = {PyModuleDef_HEAD_INIT, "_ps5host", NULL, 0, g_methods, g_slots, NULL, NULL, NULL};
 static PyObject *init_host(void) { return PyModuleDef_Init(&g_module); }

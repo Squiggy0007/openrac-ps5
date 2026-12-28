@@ -53,6 +53,14 @@ constexpr const char* kBook = "M5 4.5h5.5A2.5 2.5 0 0 1 13 7v13a2 2 0 0 0-2-2H5z
 
 constexpr float kHeader = 104, kFoot = 1016, kRailWidth = 430, kLeft = 486, kRight = 1864, kWide = kRight - kLeft;
 
+// discArt.ts: a Korean disc shows the Japanese print, a version without one the American.
+std::string disc_print(const Version& v) {
+    const std::string& n = v.name;
+    std::string region = n.compare(0, 3, "pal") == 0 ? "pal" : n == "jp" || n == "ntsc-j" || n == "kr" || n == "ko" || n == "ntsc-k" ? "jp" : "ntsc";
+    if (v.game == "rac6" && region == "jp") region = "ntsc";
+    return v.game + "-" + region;
+}
+
 std::string plural(int n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
 
 }  // namespace
@@ -62,6 +70,30 @@ App::App(Library& library, Canvas& canvas) : m_library(library), c(canvas), m_im
     const std::string last = ini::read_value(files::read(library.paths().data + "/launcher/launcher.ini").value_or(""), "game").value_or("");
     for (std::size_t i = 0; i < library.games().size(); i++) if (library.games()[i].id == last) m_game = int(i);
     refresh();
+    // Levels that stopped or failed runs left (extract.py names their folders .VERSION-...): removed bit by bit beside
+    // everything else, as the console takes minutes for their thousands of files. Listed now, before a job makes its own.
+    std::vector<std::string> left;
+    for (const Game& g : library.games()) {
+        const std::string port = library.paths().game_data(g.id) + "/port";
+        for (const std::string& name : files::list(port)) if (name.size() > 2 && name[0] == '.' && name.find('-') != std::string::npos && name.compare(0, 11, ".in-memory-") != 0) left.push_back(port + "/" + name);
+    }
+    if (!left.empty()) m_sweeper = std::thread([this, left = std::move(left)] {
+        std::string error;
+        for (const std::string& path : left) {
+            host_log(("removing " + path + ", left by a run that did not end").c_str());
+            const bool ok = files::remove_tree(path, error, [this] {
+                while (m_jobs.busy() && !m_leaving) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                return !m_leaving;
+            });
+            host_log(ok ? "removed" : error.c_str());
+            if (m_leaving) return;
+        }
+    });
+}
+
+App::~App() {
+    m_leaving = true;
+    if (m_sweeper.joinable()) m_sweeper.join();
 }
 
 // ---- what is there
@@ -242,8 +274,11 @@ static void move_old_levels(const std::string& folder) {
     }
     host_log(("levels that are not ready: " + folder + ": " + std::to_string(n) + " entries:" + names).c_str());
     if (!n) return;
+    // Levels this launcher wrote are made again from the disc: named so that the next start removes them. Any others are kept.
+    const bool own = files::exists(folder + "/levels.pack");
+    const std::size_t slash = folder.rfind('/');
     for (int i = 0; i < 20; i++) {
-        const std::string to = folder + ".old" + (i ? std::to_string(i) : "");
+        const std::string to = own ? folder.substr(0, slash + 1) + "." + folder.substr(slash + 1) + "-old" + std::to_string(i) : folder + ".old" + (i ? std::to_string(i) : "");
         if (files::exists(to)) continue;
         const int e = std::rename(folder.c_str(), to.c_str());
         host_log((std::string("moved to ") + to + ": " + (e ? std::strerror(errno) : "ok")).c_str());
@@ -686,13 +721,18 @@ void App::rail() {
         if (picked) c.round(at.x, at.y, at.w, at.h, 12, kRail.mix(kAmber, .12f));
         // OpenRAC's own icon for each game: the mark on black under the game's light (src-tauri/steam/games).
         const float side = 96, ix = at.x + 18, iy = y + (h - side) / 2;
+        const bool later = s.kind == GameState::Kind::Unavailable || (s.planned && !s.set_up.there);
+        // The print of the game's own disc, as in OpenRAC's launcher; without art, its icon for the game.
+        const bool print = c.picture(disc_print(*s.v), ix - 7, iy - 7, side + 14, side + 14, later ? .6f : 1);
+        if (!print) {
         c.round(ix, iy, side, side, 22, Colour::hex(0x1c1b1b));
         const SDL_FRect in{ix, iy, side, side};
         c.clip(&in);
         c.glow(ix + side / 2, iy, side * .7f, side * .55f, look(s.game->id).glow.alpha(.75f));
         c.clip(nullptr);
         c.corners(ix, iy, side, side, 22, picked ? kRail.mix(kAmber, .12f) : kRail);
-        mark(ix + 19, iy + 22, 52, s.kind == GameState::Kind::Unavailable || (s.planned && !s.set_up.there) ? kAmber.alpha(.55f) : kAmber);
+        mark(ix + 19, iy + 22, 52, later ? kAmber.alpha(.55f) : kAmber);
+        }
         const float tx = ix + side + 22, room = at.x + at.w - tx - 12;
         const auto lines = c.wrap(Font::SemiBold, 25, short_title(s.game->title), room);
         const bool two = lines.size() > 1;
@@ -761,11 +801,18 @@ void App::games_page() {
     const float hero = 388;
     const SDL_FRect band{kLeft, std::max(y, kHeader), kWide, std::max(0.f, std::min(y + hero, kFoot) - std::max(y, kHeader))};
     c.round_gradient(kLeft, y, kWide, hero, 12, l.from.mix(l.to, .06f), l.to);
+    bool art = false;
     if (band.h > 24) {
         const SDL_FRect in{kLeft, band.y, kWide, band.h};
         c.clip(&in);
-        c.glow(kLeft + kWide * .72f, y, kWide * .55f, hero * .8f, l.from.mix(Colour::hex(0xffffff), .12f).alpha(.5f));
-        mark(kRight - 640, y - 26, 470, Colour::hex(0xffffff, .05f));
+        art = c.picture(s.game->id, kLeft, y, kWide, hero);
+        if (art) {      // dark where the words are, and at the foot
+            c.gradient(kLeft, y, kWide * .7f, hero, kInk.alpha(.86f), kInk.alpha(0), false);
+            c.gradient(kLeft, y + hero * .4f, kWide, hero * .6f, kInk.alpha(0), kInk.alpha(.8f), true);
+        } else {
+            c.glow(kLeft + kWide * .72f, y, kWide * .55f, hero * .8f, l.from.mix(Colour::hex(0xffffff), .12f).alpha(.5f));
+            mark(kRight - 640, y - 26, 470, Colour::hex(0xffffff, .05f));
+        }
         const SDL_FRect page{0, kHeader, Canvas::kWidth, kFoot - kHeader};
         c.clip(&page);
         c.corners(kLeft, y, kWide, hero, 12, kInk);
@@ -774,10 +821,16 @@ void App::games_page() {
     const float big = 50;
     const float tw = std::max({c.width(Font::SemiBold, big, series), c.width(Font::SemiBold, big, name), 420.f}) + 76, th = name.empty() ? 140.f : 194.f;
     const float ty = y + (name.empty() ? 40 : 30);
+    if (art) {
+        c.text(Font::SemiBold, 23, kLeft + 42, ty + 18, std::to_string(s.game->year) + "   \xc2\xb7   " + region_label(v.name), kAmber);
+        c.text(Font::Name, 56, kLeft + 40, ty + 76, series, kText);
+        if (!name.empty()) c.text(Font::Name, 56, kLeft + 40, ty + 144, name, kText);
+    } else {
     c.round(kLeft + 40, ty, tw, th, 10, kPanel.alpha(.92f));
     c.text(Font::SemiBold, big, kLeft + 78, ty + 50, series, kGold);
     if (!name.empty()) c.text(Font::SemiBold, big, kLeft + 78, ty + 110, name, kGold);
     c.text(Font::Medium, 23, kLeft + 78, ty + th - 34, region_label(v.name) + "   \xc2\xb7   " + std::to_string(s.game->year) + "   \xc2\xb7   " + v.serial, kAmber);
+    }
 
     const float bx = kLeft + 40, by = y + hero - 40 - 96;
     const float bw = button("main", bx, by, s.label, s.icon, [this] { main_action(); }, s.disabled ? 3 : s.primary ? 1 : 0, 96, 330);

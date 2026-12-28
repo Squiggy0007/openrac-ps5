@@ -50,6 +50,10 @@ public:
     void icon(const char* path, float x, float y, float size, Colour c, float grid = 24, float thick = 1.8f);
     void fill(const std::vector<const char*>& paths, float x, float y, float height, Colour c, SDL_FRect view);  // y up, as the logo's
 
+    // A PNG of the app's art folder, all of the box covered (the picture's `across`, 0 to 1, kept in view where it is cut).
+    // False when there is none: a build for a store has no art of the games, and its caller draws its own.
+    bool picture(const std::string& name, float x, float y, float w, float h, float alpha = 1, float across = .5f);
+
     float scale() const { return m_scale; }
 
 private:
@@ -66,5 +70,6 @@ private:
     SDL_Texture* m_atlas = nullptr;
     int m_atlas_x = 0, m_atlas_y = 0, m_atlas_row = 0;
     std::map<std::tuple<int, int, int, int>, Glyph> m_glyphs;
-    std::map<std::string, SDL_Texture*> m_masks;
+    std::map<std::string, SDL_Texture*> m_masks, m_pictures;
+    std::string m_art;
 };

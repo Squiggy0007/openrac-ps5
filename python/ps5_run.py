@@ -214,58 +214,35 @@ def patch_files():
         first: f"part/{first // piece}" for first in range(piece, os.stat(image).st_size // disc_files.SECTOR, piece)}
 
 
-def file_speed(folder):
-    """How long the console takes to make files, a few ways: written to the log."""
-    import shutil
-    import time
-    from concurrent.futures import ThreadPoolExecutor
-    n, said = 16, []
+def levels_in_memory(module, dest):
+    """extract.py builds the levels in a folder beside their place, then renames it: that folder is kept in memory, and the rename
+    writes one file in place of 16000 (ps5/shell/pack.c)."""
+    import tempfile
+    port = os.path.dirname(os.path.abspath(dest))
+    if _ps5host.memory(os.path.join(port, ".in-memory-")):
+        made = tempfile.mkdtemp
+        copy = types.ModuleType("tempfile")
+        copy.__dict__.update(tempfile.__dict__)
+        copy.mkdtemp = lambda suffix=None, prefix=None, dir=None: made(suffix, ".in-memory-", port)
+        module.tempfile = copy
+    publish = module.publish
+    clock = __import__("time").monotonic
 
-    def timed(what, action, count=n):
-        began = time.monotonic()
-        try:
-            for i in range(count):
-                action(i)
-            said.append(f"{what} {(time.monotonic() - began) * 1000 / count:.1f} ms")
-        except OSError as e:
-            said.append(f"{what}: {e}")
+    def timed(path, build, *args, **kwargs):
+        ended = []
 
-    def make(path, data=b"x" * 5000, flags=os.O_WRONLY | os.O_CREAT | os.O_TRUNC):
-        f = os.open(path, flags, 0o666)
-        if data:
-            os.write(f, data)
-        os.close(f)
+        def building(folder):
+            build(folder)
+            ended.append(clock())
+            print("  writing the levels to the disk", flush=True)
 
-    for place in (folder, "/data/openrac", "/data", "/temp0", "/download0"):
-        test = os.path.join(place, ".speed-test")
-        try:
-            os.makedirs(test, exist_ok=True)
-        except OSError as e:
-            print(f"  file speed {place}: {e}", flush=True)
-            continue
-        said.clear()
-        timed("new", lambda i: make(f"{test}/a{i}"))
-        timed("new, empty", lambda i: make(f"{test}/b{i}", b""))
-        timed("again", lambda i: make(f"{test}/a{i}"))
-        timed("open to read", lambda i: os.close(os.open(f"{test}/a{i}", os.O_RDONLY)))
-        timed("rename", lambda i: os.rename(f"{test}/b{i}", f"{test}/c{i}"))
-        timed("folder", lambda i: os.mkdir(f"{test}/d{i}"))
-        timed("delete", lambda i: os.unlink(f"{test}/c{i}"))
-        if place == folder:
-            with ThreadPoolExecutor(8) as pool:
-                timed("new, 8 at once", lambda _: list(pool.map(lambda i: make(f"{test}/e{i}"), range(32))), 1)
-        print(f"  file speed {place}: " + ", ".join(said), flush=True)
-        shutil.rmtree(test, ignore_errors=True)
+        out = publish(path, building, *args, **kwargs)
+        pack = os.path.join(out, "levels.pack")
+        size = os.stat(pack).st_size >> 20 if os.path.exists(pack) else 0
+        print(f"  written in {clock() - ended[0]:.0f} s, {size} MB in one file", flush=True)
+        return out
 
-
-def tidy(dest):
-    """What stopped or failed runs left beside DEST (extract.py's publish names them so)."""
-    import shutil
-    folder, name = os.path.split(os.path.abspath(dest))
-    for other in os.listdir(folder) if os.path.isdir(folder) else []:
-        if other.startswith(f".{name}-"):
-            print(f"  removing {other}, left by a run that did not end", flush=True)
-            shutil.rmtree(os.path.join(folder, other), ignore_errors=True)
+    module.publish = timed
 
 
 def check_folders(root):
@@ -311,12 +288,11 @@ def run(root, script, args):
         levels = name == "extract" and len(args) > 2 and args[0] == "port"
         if levels:
             os.makedirs(os.path.dirname(args[2]), exist_ok=True)
-            file_speed(os.path.dirname(args[2]))
+            levels_in_memory(module, args[2])
         began = time.monotonic()
         status = module.main()
         if levels and not status:
             print(f"  {_ps5host.made(0)} files made", flush=True)
-            tidy(args[2])
         print(f"{script}: {time.monotonic() - began:.0f} s, {os.cpu_count()} processors", flush=True)
     except SystemExit as e:
         status = e.code

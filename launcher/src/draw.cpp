@@ -114,6 +114,7 @@ unsigned next(std::string_view s, std::size_t& at) {
 
 bool Canvas::open(SDL_Renderer* renderer, const std::string& fonts, std::string& error) {
     m_renderer = renderer;
+    m_art = fonts + "/art/";
     for (const char* name : {"Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Audiowide-Regular.ttf"}) {
         auto* face = new Face;
         m_faces.push_back(face);
@@ -169,6 +170,27 @@ void Canvas::quad(SDL_Texture* t, float x, float y, float w, float h, Colour c, 
     SDL_SetTextureAlphaModFloat(t, c.a);
     const SDL_FRect to{x, y, w, h};
     SDL_RenderTexture(m_renderer, t, from, &to);
+}
+
+bool Canvas::picture(const std::string& name, float x, float y, float w, float h, float alpha, float across) {
+    const auto [it, first] = m_pictures.try_emplace(name, nullptr);
+    if (first) {
+        if (SDL_Surface* s = SDL_LoadPNG((m_art + name + ".png").c_str())) {
+            it->second = SDL_CreateTextureFromSurface(m_renderer, s);
+            SDL_DestroySurface(s);
+            m_sent++;
+        }
+        if (it->second) {
+            SDL_SetTextureBlendMode(it->second, SDL_BLENDMODE_BLEND);
+            SDL_SetTextureScaleMode(it->second, SDL_SCALEMODE_LINEAR);
+        }
+    }
+    SDL_Texture* t = it->second;
+    if (!t) return false;
+    const float tw = float(t->w), th = float(t->h), k = std::max(w / tw, h / th);
+    const SDL_FRect from{(tw - w / k) * across, (th - h / k) / 2, w / k, h / k};
+    quad(t, std::round(x * m_scale), std::round(y * m_scale), std::round(w * m_scale), std::round(h * m_scale), Colour::hex(0xffffff, alpha), &from);
+    return true;
 }
 
 void Canvas::vertices(const std::vector<SDL_Vertex>& v, const std::vector<int>& i) { SDL_RenderGeometry(m_renderer, nullptr, v.data(), int(v.size()), i.data(), int(i.size())); }

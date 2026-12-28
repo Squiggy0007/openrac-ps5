@@ -1,5 +1,7 @@
 // The launcher: its pages and what the controller does on them. SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <atomic>
+#include <thread>
 #include <functional>
 #include <memory>
 
@@ -26,6 +28,7 @@ struct GameState {
 class App {
 public:
     App(Library& library, Canvas& canvas);
+    ~App();
     void key(Key k);
     void draw(double now);
     void paint(double now);
@@ -95,6 +98,8 @@ private:
     Jobs m_jobs;
     Images m_images;
     bool m_baker = false, m_quit = false;
+    std::thread m_sweeper;
+    std::atomic<bool> m_leaving{false};
 
     Page m_page = Page::Games;
     int m_game = 0;

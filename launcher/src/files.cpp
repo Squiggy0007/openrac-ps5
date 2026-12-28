@@ -63,11 +63,12 @@ Strings list(const std::string& dir) {
     return out;
 }
 
-bool remove_tree(const std::string& path, std::string& error) {
+bool remove_tree(const std::string& path, std::string& error, const std::function<bool()>& go_on) {
     struct stat s;
+    if (go_on && !go_on()) { error = "stopped"; return false; }
     if (lstat(path.c_str(), &s) != 0) return errno == ENOENT;
     if (S_ISDIR(s.st_mode)) {
-        for (const std::string& name : list(path)) if (!remove_tree(path + "/" + name, error)) return false;
+        for (const std::string& name : list(path)) if (!remove_tree(path + "/" + name, error, go_on)) return false;
         if (rmdir(path.c_str()) == 0) return true;
     } else if (unlink(path.c_str()) == 0) return true;
     error = "cannot remove " + path + ": " + std::strerror(errno);
