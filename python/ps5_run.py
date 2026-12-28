@@ -33,7 +33,8 @@ def _missing(*_args, **_kwargs):
 def prepare():
     """What each interpreter needs before it imports a script."""
     sys.stdout = sys.stderr = Output()
-    os.register_at_fork = lambda **_kwargs: None        # nothing forks
+    import warnings
+    warnings.filterwarnings("ignore", message=".*after-fork handler.*")     # nothing forks here
     spawn = types.ModuleType("_posixsubprocess")
     spawn.fork_exec = _missing
     sys.modules.setdefault("_posixsubprocess", spawn)

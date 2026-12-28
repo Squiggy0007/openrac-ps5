@@ -205,6 +205,7 @@ static void *program_thread(void *p)
 int main(int argc, char **argv)
 {
     ps5_fp_ieee();
+    umask(0);       /* what the app makes can be deleted by the player's file tools, which run as someone else */
     mkdir(DATA_DIR, 0777);
     g_log = open(DATA_DIR "/" LOG_NAME, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     g_errfd = open(DATA_DIR "/" ERR_NAME, O_WRONLY | O_CREAT | O_TRUNC, 0666);
@@ -226,6 +227,15 @@ int main(int argc, char **argv)
     mkdir(DATA_DIR "/tmp", 0777);
     atexit(at_end);
 #ifdef LAUNCHER
+    /* folders that builds up to 10 made closed to others */
+    static const char *const games[] = {"rac1", "rac2", "rac3", "rac4", "rac5", "rac6"}, *const made[] = {"", "/data", "/data/crashes", "/data/iso_data", "/data/port", "/data/probes"};
+    for (unsigned g = 0; g < sizeof games / sizeof games[0]; g++) for (unsigned m = 0; m < sizeof made / sizeof made[0]; m++) {
+        char d[200];
+        snprintf(d, sizeof d, DATA_DIR "/active/%s%s", games[g], made[m]);
+        chmod(d, 0777);
+    }
+    static const char *const own[] = {"", "/active", "/iso", "/memcard", "/settings", "/controls", "/launcher", "/screenshots", "/tmp"};
+    for (unsigned i = 0; i < sizeof own / sizeof own[0]; i++) { char d[200]; snprintf(d, sizeof d, DATA_DIR "%s", own[i]); chmod(d, 0777); }
     add("/app0/openrac-launcher");
 #else
     add("/app0/openrac-" NAME);
