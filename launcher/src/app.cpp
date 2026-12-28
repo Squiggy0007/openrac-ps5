@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app.h"
 
+#include <cerrno>
+#include <cstring>
+#include <dirent.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -226,6 +229,28 @@ void App::play() {
     toast(t, true);
 }
 
+// Levels that are not ready (another version's, or a copy that is not whole) are moved beside, so that OpenRAC's tool,
+// which writes over nothing it does not know, makes new ones.
+static void move_old_levels(const std::string& folder) {
+    if (!files::exists(folder)) return;
+    DIR* d = opendir(folder.c_str());
+    std::string names;
+    int n = 0;
+    if (d) {
+        while (const dirent* e = readdir(d)) if (e->d_name[0] != '.' && ++n <= 30) names += std::string(" ") + e->d_name;
+        closedir(d);
+    }
+    host_log(("levels that are not ready: " + folder + ": " + std::to_string(n) + " entries:" + names).c_str());
+    if (!n) return;
+    for (int i = 0; i < 20; i++) {
+        const std::string to = folder + ".old" + (i ? std::to_string(i) : "");
+        if (files::exists(to)) continue;
+        const int e = std::rename(folder.c_str(), to.c_str());
+        host_log((std::string("moved to ") + to + ": " + (e ? std::strerror(errno) : "ok")).c_str());
+        return;
+    }
+}
+
 std::vector<Step> App::level_steps(const Version& v, const std::string& disc) const {
     std::vector<Step> out;
     const Action* levels = v.action("port-levels");
@@ -257,6 +282,7 @@ void App::set_up(bool then_play) {
     const Plan p = m_library.plan_extract(v, s.image);
     const Image* image = m_library.image_of(v.key, m_found);
     std::vector<Step> steps = {{"disc-files", "Setting up from your disc", false, p.args.front(), Strings(p.args.begin() + 1, p.args.end()), m_library.paths().game_data(v.game) + "/iso_data/_temp", image ? image->size : v.disc_size}};
+    if (!s.planned && !s.levels_ready) move_old_levels(m_library.paths().game_data(v.game) + "/port/" + v.name);
     if (!s.planned && !s.levels_ready) for (Step& more : level_steps(v, s.image)) steps.push_back(std::move(more));
     m_then_play = then_play;
     m_details = false;
@@ -270,6 +296,7 @@ void App::read_levels(bool then_play) {
     if (s.image.empty()) { set_up(false); return; }
     auto steps = level_steps(*s.v, s.image);
     if (steps.empty()) return;
+    move_old_levels(m_library.paths().game_data(s.v->game) + "/port/" + s.v->name);
     m_then_play = then_play;
     m_jobs.start("setup", *s.v, "Levels: " + s.game->title, std::move(steps));
     refresh();

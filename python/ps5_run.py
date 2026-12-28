@@ -33,6 +33,7 @@ def _missing(*_args, **_kwargs):
 def prepare():
     """What each interpreter needs before it imports a script."""
     sys.stdout = sys.stderr = Output()
+    os.register_at_fork = lambda **_kwargs: None        # nothing forks
     spawn = types.ModuleType("_posixsubprocess")
     spawn.fork_exec = _missing
     sys.modules.setdefault("_posixsubprocess", spawn)
@@ -85,7 +86,10 @@ def run(root, script, args):
         spec.loader.exec_module(module)
         if hasattr(module, "worker_pool"):
             module.worker_pool = level_pool
+        import time
+        began = time.monotonic()
         status = module.main()
+        print(f"{script}: {time.monotonic() - began:.0f} s, {os.cpu_count()} processors", flush=True)
     except SystemExit as e:
         status = e.code
         if isinstance(status, str):
