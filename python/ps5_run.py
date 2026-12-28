@@ -5,6 +5,7 @@
 #   - their output goes to the launcher, a line at a time;
 #   - levels are read by several interpreters of this process instead of several processes;
 #   - the disc image is not kept a second time beside its files (the launcher has it, and the games never read it).
+import errno
 import io
 import os
 import sys
@@ -30,9 +31,45 @@ def _missing(*_args, **_kwargs):
     raise OSError("a PS5 app starts no other programs")
 
 
+def _file_answers():
+    """The console answers EINVAL, not ENOENT, when a file to delete is not there, and opens no folders as files."""
+    import pathlib
+    import shutil
+
+    def missing_said(function):
+        def call(path, *args, **kwargs):
+            try:
+                return function(path, *args, **kwargs)
+            except FileNotFoundError:
+                raise
+            except OSError as e:
+                if not kwargs and not os.path.lexists(path):
+                    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path) from e
+                raise
+        return call
+
+    if getattr(os, "_ps5_answers", False):
+        return
+    os._ps5_answers = True
+    os.unlink = missing_said(os.unlink)
+    os.remove = missing_said(os.remove)
+    os.rmdir = missing_said(os.rmdir)
+    shutil._rmtree_impl = shutil._rmtree_unsafe     # by names
+
+    def counted(function):
+        def call(*args, **kwargs):
+            _ps5host.made(1)
+            return function(*args, **kwargs)
+        return call
+
+    pathlib.Path.write_bytes = counted(pathlib.Path.write_bytes)
+    pathlib.Path.write_text = counted(pathlib.Path.write_text)
+
+
 def prepare():
     """What each interpreter needs before it imports a script."""
     sys.stdout = sys.stderr = Output()
+    _file_answers()
     import warnings
     warnings.filterwarnings("ignore", message=".*after-fork handler.*")     # nothing forks here
     spawn = types.ModuleType("_posixsubprocess")
@@ -82,6 +119,10 @@ def watched(function, *args):
     watcher.start()
     try:
         return function(*args)
+    except Exception:
+        import traceback
+        print(f"  {what} failed:\n{traceback.format_exc()}", flush=True)
+        raise
     finally:
         over.set()
         watcher.join()
@@ -93,9 +134,24 @@ def level_pool(jobs, _script=None):
     from concurrent.futures import InterpreterPoolExecutor
     threading.stack_size(32 << 20)
 
+    over = threading.Event()
+
+    def tell():     # the launcher shows it: the first levels are whole only after minutes
+        last = 0
+        while not over.wait(1):
+            if (n := _ps5host.made(0)) != last:
+                last = n
+                print(f"openrac-files: {n}", flush=True)
+
     class Levels(InterpreterPoolExecutor):
         def submit(self, function, /, *args):
             return super().submit(watched, function, *args)
+
+        def shutdown(self, *args, **kwargs):
+            super().shutdown(*args, **kwargs)
+            over.set()
+
+    threading.Thread(target=tell).start()
 
     return Levels(jobs, initializer=prepare)
 
@@ -151,6 +207,66 @@ def patch_files():
 
     disc_files.copy_range = copy_range
 
+    # What the disc's file system does not name goes into pieces of 1 GB, not one file for each of the game's 7000 parts:
+    # the console takes a long time to make a file. The game finds every sector through sectors.tsv either way.
+    piece = (1 << 30) // disc_files.SECTOR
+    disc_files.toc_lumps = lambda image, log=print: {
+        first: f"part/{first // piece}" for first in range(piece, os.stat(image).st_size // disc_files.SECTOR, piece)}
+
+
+def file_speed(folder):
+    """How long the console takes to make files, a few ways: written to the log."""
+    import shutil
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    n, said = 16, []
+
+    def timed(what, action, count=n):
+        began = time.monotonic()
+        try:
+            for i in range(count):
+                action(i)
+            said.append(f"{what} {(time.monotonic() - began) * 1000 / count:.1f} ms")
+        except OSError as e:
+            said.append(f"{what}: {e}")
+
+    def make(path, data=b"x" * 5000, flags=os.O_WRONLY | os.O_CREAT | os.O_TRUNC):
+        f = os.open(path, flags, 0o666)
+        if data:
+            os.write(f, data)
+        os.close(f)
+
+    for place in (folder, "/data/openrac", "/data", "/temp0", "/download0"):
+        test = os.path.join(place, ".speed-test")
+        try:
+            os.makedirs(test, exist_ok=True)
+        except OSError as e:
+            print(f"  file speed {place}: {e}", flush=True)
+            continue
+        said.clear()
+        timed("new", lambda i: make(f"{test}/a{i}"))
+        timed("new, empty", lambda i: make(f"{test}/b{i}", b""))
+        timed("again", lambda i: make(f"{test}/a{i}"))
+        timed("open to read", lambda i: os.close(os.open(f"{test}/a{i}", os.O_RDONLY)))
+        timed("rename", lambda i: os.rename(f"{test}/b{i}", f"{test}/c{i}"))
+        timed("folder", lambda i: os.mkdir(f"{test}/d{i}"))
+        timed("delete", lambda i: os.unlink(f"{test}/c{i}"))
+        if place == folder:
+            with ThreadPoolExecutor(8) as pool:
+                timed("new, 8 at once", lambda _: list(pool.map(lambda i: make(f"{test}/e{i}"), range(32))), 1)
+        print(f"  file speed {place}: " + ", ".join(said), flush=True)
+        shutil.rmtree(test, ignore_errors=True)
+
+
+def tidy(dest):
+    """What stopped or failed runs left beside DEST (extract.py's publish names them so)."""
+    import shutil
+    folder, name = os.path.split(os.path.abspath(dest))
+    for other in os.listdir(folder) if os.path.isdir(folder) else []:
+        if other.startswith(f".{name}-"):
+            print(f"  removing {other}, left by a run that did not end", flush=True)
+            shutil.rmtree(os.path.join(folder, other), ignore_errors=True)
+
 
 def check_folders(root):
     """The scripts find their lists by searching folders; says what the system answers when that finds nothing."""
@@ -190,9 +306,17 @@ def run(root, script, args):
         spec.loader.exec_module(module)
         if hasattr(module, "worker_pool"):
             module.worker_pool = level_pool
+            module.share_identical_files = lambda out: 0    # an app makes no links: it would read everything and change nothing
         import time
+        levels = name == "extract" and len(args) > 2 and args[0] == "port"
+        if levels:
+            os.makedirs(os.path.dirname(args[2]), exist_ok=True)
+            file_speed(os.path.dirname(args[2]))
         began = time.monotonic()
         status = module.main()
+        if levels and not status:
+            print(f"  {_ps5host.made(0)} files made", flush=True)
+            tidy(args[2])
         print(f"{script}: {time.monotonic() - began:.0f} s, {os.cpu_count()} processors", flush=True)
     except SystemExit as e:
         status = e.code

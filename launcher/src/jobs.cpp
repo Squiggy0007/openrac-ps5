@@ -97,6 +97,11 @@ void Jobs::line(const char* raw) {
         if (m_total) { const std::uint64_t n = std::min(std::strtoull(raw + copied.size(), nullptr, 10) + 0ull, m_total + 0ull); count(double(n), double(m_total), size_text(n) + " of " + size_text(m_total)); }
         return;
     }
+    if (long n = 0; std::sscanf(raw, "openrac-files: %ld", &n) == 1) {     // a sign of life between two levels
+        const std::scoped_lock hold(m_lock);
+        m_view.note = m_view.note.substr(0, m_view.note.find(" \xc2\xb7 ")) + " \xc2\xb7 " + std::to_string(n) + " files written";
+        return;
+    }
     host_log(raw);
     std::string text = raw;
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();

@@ -87,7 +87,17 @@ static PyObject *host_frame(PyObject *self, PyObject *thread)
     Py_RETURN_NONE;
 }
 
-static PyMethodDef g_methods[] = {{"frame", host_frame, METH_O, NULL}, {"write", host_write, METH_O, NULL}, {"cancelled", host_cancelled, METH_NOARGS, NULL}, {"interrupt", host_interrupt, METH_O, NULL}, {NULL, NULL, 0, NULL}};
+/* Files the scripts made, all interpreters together: made(n) adds n and says how many. */
+static _Atomic long g_made;
+static PyObject *host_made(PyObject *self, PyObject *n)
+{
+    (void)self;
+    const long add = PyLong_AsLong(n);
+    if (PyErr_Occurred()) return NULL;
+    return PyLong_FromLong((g_made += add));
+}
+
+static PyMethodDef g_methods[] = {{"made", host_made, METH_O, NULL}, {"frame", host_frame, METH_O, NULL}, {"write", host_write, METH_O, NULL}, {"cancelled", host_cancelled, METH_NOARGS, NULL}, {"interrupt", host_interrupt, METH_O, NULL}, {NULL, NULL, 0, NULL}};
 static PyModuleDef_Slot g_slots[] = {{Py_mod_multiple_interpreters, Py_MOD_PER_INTERPRETER_GIL_SUPPORTED}, {0, NULL}};
 static struct PyModuleDef g_module = {PyModuleDef_HEAD_INIT, "_ps5host", NULL, 0, g_methods, g_slots, NULL, NULL, NULL};
 static PyObject *init_host(void) { return PyModuleDef_Init(&g_module); }
@@ -157,7 +167,7 @@ int py_run(const char *root, const char *script, int argc, const char *const *ar
 {
     static int named;
     int status = 1;
-    g_line = line; g_user = user; g_cancel = cancel; g_used = 0;
+    g_line = line; g_user = user; g_cancel = cancel; g_used = 0; g_made = 0;
     if (!named++) PyImport_AppendInittab("_ps5host", init_host);
     PyPreConfig pre;
     PyPreConfig_InitIsolatedConfig(&pre);
