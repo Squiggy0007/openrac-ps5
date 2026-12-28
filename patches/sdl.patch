@@ -213,10 +213,10 @@ index 47ce42cd..c7b928cb 100644
  
 diff --git a/src/joystick/ps5/SDL_sysjoystick.c b/src/joystick/ps5/SDL_sysjoystick.c
 new file mode 100644
-index 00000000..bde8347b
+index 00000000..50a7ca0e
 --- /dev/null
 +++ b/src/joystick/ps5/SDL_sysjoystick.c
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,334 @@
 +/*
 +  PlayStation 5 (homebrew) controllers for SDL, through the console's pad library. SPDX-License-Identifier: Zlib
 +  The calls, the 120-byte sample and its places are those of PS5_RetroArch's src/input_ps5.cpp, checked on hardware there.
@@ -285,6 +285,9 @@ index 00000000..bde8347b
 +    0x0020,   // right
 +};
 +
++#define TOUCH_CLICK 0x100000
++#define OPTIONS 0x0008
++#define TOUCH_WIDTH 1920
 +#define MAX_PADS 4
 +#define RETRY_MS 1000
 +
@@ -293,6 +296,7 @@ index 00000000..bde8347b
 +    Sint32 user, handle;
 +    SDL_JoystickID id; // 0: not added
 +    bool sensors;
++    bool right_click; // the touchpad was clicked on its right half
 +    PadSample last;
 +} Pad;
 +static Pad pads[MAX_PADS];
@@ -429,7 +433,17 @@ index 00000000..bde8347b
 +    }
 +    // Every sample's presses count: one shorter than a frame is not lost.
 +    for (Sint32 k = 0; k < n; k++) {
-+        const Uint32 buttons = samples[k].buttons, changed = buttons ^ pad->last.buttons;
++        Uint32 buttons = samples[k].buttons;
++        // A click on the touchpad's right half is Start and Select at once; the side counts where the click began.
++        if (!(buttons & TOUCH_CLICK)) {
++            pad->right_click = false;
++        } else if (!(pad->last.buttons & TOUCH_CLICK)) {
++            pad->right_click = samples[k].touch_count > 0 && samples[k].touches[0].x >= TOUCH_WIDTH / 2;
++        }
++        if (pad->right_click) {
++            buttons |= OPTIONS;
++        }
++        const Uint32 changed = buttons ^ pad->last.buttons;
 +        for (int i = 0; i < SDL_arraysize(ps5_buttons); i++) {
 +            if (changed & ps5_buttons[i]) {
 +                SDL_SendJoystickButton(now, joystick, (Uint8)i, (buttons & ps5_buttons[i]) != 0);

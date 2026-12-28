@@ -79,6 +79,19 @@ index d0a74f0..d6fe4d0 100644
  #else
      return 0;
  #endif
+diff --git a/port/game/common/frontend.cpp b/port/game/common/frontend.cpp
+index bc87722..fb59fcd 100644
+--- a/port/game/common/frontend.cpp
++++ b/port/game/common/frontend.cpp
+@@ -651,7 +651,7 @@ bool start_sdl(const std::string& game_id, std::string& error) {
+ #endif
+     unsigned subsystems = platform::kVideo | platform::kGamepad;
+ 
+-#if defined(OPENRAC_IOS)
++#if defined(OPENRAC_IOS) || defined(OPENRAC_PS5)
+     // The sound's device there (taunter/output/device_sdl.cpp).
+     subsystems |= platform::kAudio;
+ #endif
 diff --git a/port/game/common/mod_library.cpp b/port/game/common/mod_library.cpp
 index 3070088..4026f39 100644
 --- a/port/game/common/mod_library.cpp
