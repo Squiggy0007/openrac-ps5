@@ -71,6 +71,27 @@ def patch_files():
     files._link = _link
 
 
+def check_folders(root):
+    """The scripts find their lists by searching folders; says what the system answers when that finds nothing."""
+    import pathlib
+    games = os.path.join(root, "games")
+    if any(pathlib.Path(games).glob("*/game.json")):
+        return
+    print(f"folder check: nothing found in {games}")
+    for what, ask in (("listdir", lambda: os.listdir(games)),
+                      ("scandir", lambda: [(e.name, e.path, e.inode(), e.is_dir(), e.is_dir(follow_symlinks=False)) for e in os.scandir(games)]),
+                      ("stat", lambda: os.stat(games + "/rac1/game.json")),
+                      ("lstat", lambda: os.lstat(games + "/rac1/game.json")),
+                      ("lexists", lambda: os.path.lexists(games + "/rac1/game.json")),
+                      ("iterdir", lambda: [str(p) for p in pathlib.Path(games).iterdir()]),
+                      ("glob *", lambda: [str(p) for p in pathlib.Path(games).glob("*")]),
+                      ("glob */", lambda: [str(p) for p in pathlib.Path(games).glob("*/")])):
+        try:
+            print(f"  {what}: {ask()}")
+        except BaseException as e:
+            print(f"  {what}: {e!r}")
+
+
 def run(root, script, args):
     """SCRIPT, a path below ROOT, as `python SCRIPT ARGS...`; its exit status."""
     prepare()
@@ -79,6 +100,7 @@ def run(root, script, args):
     sys.argv = [path, *args]
     sys.path.insert(0, os.path.dirname(path))
     try:
+        check_folders(root)
         patch_files()
         import importlib.util
         spec = importlib.util.spec_from_file_location(name, path)

@@ -89,3 +89,13 @@ int vfork(void) { errno = ENOSYS; return -1; }
 
 /* pathconf(2): only the longest path is ever asked for (libc++'s current_path). */
 long pathconf(const char *path, int name) { (void)path; if (name == _PC_PATH_MAX) return PS5_PATH_MAX; errno = EINVAL; return -1; }
+
+/* lstat(2): where an app is refused it, what stat() says (there are no links in an app's folders, nor in its /data). Linked with
+ * --wrap=lstat. */
+int __real_lstat(const char *path, struct stat *st);
+int __wrap_lstat(const char *path, struct stat *st)
+{
+    if (__real_lstat(path, st) == 0) return 0;
+    if (errno == ENOENT || errno == ENOTDIR) return -1;
+    return stat(path, st);
+}
