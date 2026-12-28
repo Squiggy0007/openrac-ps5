@@ -34,7 +34,7 @@ GAME=(); for f in "${INPUTS[@]}"; do case "$f" in */game/common/main.cpp.o|*open
 export PS5_CLANG="$LLVM_BIN/clang"; RES="$("$PS5_CLANG" --print-resource-dir)"
 if [[ ! -f "$RES/lib/linux/libclang_rt.builtins-x86_64.a" && -f "$RES/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a" ]]; then mkdir -p "$RES/lib/linux"; ln -sf ../x86_64-unknown-linux-gnu/libclang_rt.builtins.a "$RES/lib/linux/libclang_rt.builtins-x86_64.a"; fi
 source "$VK/tools/radv-link.sh"; radv_link_recipe "$VK" "$SDK" "$RADV_ARCHIVE" || die "radv_link_recipe failed"
-kept=(); for f in "${radv_link_flags[@]}"; do case "$f" in --defsym=getaddrinfo=*|--defsym=freeaddrinfo=*|--defsym=getnameinfo=*|--defsym=gai_strerror=*) ;; *) kept+=("$f") ;; esac; done; radv_link_flags=("${kept[@]}")   # the console's resolver (evo_dns.c) instead
+kept=(); for f in "${radv_link_flags[@]}"; do case "$f" in --defsym=getaddrinfo=*|--defsym=freeaddrinfo=*|--defsym=getnameinfo=*|--defsym=gai_strerror=*|--defsym=opendir=*|--defsym=readdir=*|--defsym=closedir=*|--defsym=access=*) ;; *) kept+=("$f") ;; esac; done; radv_link_flags=("${kept[@]}")   # the console's resolver (evo_dns.c) instead
 PLATFORM="$SDK/target/lib/libps5platform.a"
 # stubs for system modules the SDK has none for
 UNDEF="$BUILD/undef.txt"; { for o in "${OBJS[@]}" "${RUNTIME[@]}" "$BUILD/obj/libshim.a" "${GAME[@]}" "$RADV_ARCHIVE" "$PLATFORM"; do "$NM" -u "$o" 2>/dev/null | grep -oE '\bsce[A-Z][A-Za-z0-9_]+' || true; done; } | sort -u > "$UNDEF"
@@ -48,8 +48,8 @@ SDK_STUBS=(); for so in "$STUBDIR"/*.so; do case "$(basename "$so")" in libkerne
 mkdir -p "$BUILD/libc"; (cd "$BUILD/libc" && "$AR" x "$SYSROOT/lib/libc.a" && rm -f mman.o mount.o syscalls.o && "$AR" rcs "$BUILD/obj/libc_title.a" ./*.o)   # without its raw system calls
 printf 'int ps5_import_count(void) { return 0; }\nconst char *ps5_import_null(int i) { (void)i; return 0; }\n' > "$BUILD/obj/check0.c"; "$TCC" -O1 -fPIC -c "$BUILD/obj/check0.c" -o "$BUILD/obj/check0.o"
 ELF="$BUILD/llvm-pie.elf"
-PACKED=(); for f in open close read lseek pread fstat stat access mkdir rmdir unlink rename opendir readdir closedir fopen remove chmod ftruncate isatty fsync \
-  fread fwrite fseek fseeko ftell ftello rewind feof ferror clearerr fgetc getc ungetc fgets fileno setvbuf __srget; do PACKED+=("--wrap=$f"); done   # shell/pack.c
+PACKED=(); for f in open close read lseek pread fstat stat mkdir rmdir unlink rename fopen remove chmod ftruncate isatty fsync \
+  fread fwrite fseek fseeko ftell ftello rewind feof ferror clearerr fgetc getc ungetc fgets fileno setvbuf __srget; do PACKED+=("--wrap=$f"); done; for f in opendir readdir closedir access; do PACKED+=("--defsym=$f=pack_$f"); done   # shell/pack.c
 link_app() {
   "$LLD" -T "$NATIVE/ps5-pie.ld" --eh-frame-hdr --allow-multiple-definition --no-dynamic-linker -z nodynamic-undefined-weak --gc-sections -u _Unwind_Backtrace \
     --wrap=ioctl --wrap=write --wrap=writev --wrap=clock_gettime --wrap=pthread_set_name_np --wrap=sigaction --wrap=exit --wrap=lstat "${PACKED[@]}" "${WRAPS[@]}" "${radv_link_flags[@]}" \

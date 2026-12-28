@@ -19,11 +19,22 @@
 #include <unistd.h>
 #include <stdarg.h>
 
+#ifdef __FreeBSD__      /* the kit has its own of these four, and link.sh puts ours in front of them by name */
+#define __real_opendir ps5_opendir
+#define __real_readdir ps5_readdir
+#define __real_closedir ps5_closedir
+#define __real_access ps5_access
+#define __wrap_opendir pack_opendir
+#define __wrap_readdir pack_readdir
+#define __wrap_closedir pack_closedir
+#define __wrap_access pack_access
+#endif
 #define REAL(ret, name, ...) ret __real_##name(__VA_ARGS__); ret __wrap_##name(__VA_ARGS__)
 REAL(int, close, int); REAL(ssize_t, read, int, void *, size_t); REAL(off_t, lseek, int, off_t, int);
 REAL(ssize_t, pread, int, void *, size_t, off_t); REAL(int, fstat, int, struct stat *); REAL(int, stat, const char *, struct stat *);
-REAL(int, access, const char *, int); REAL(int, mkdir, const char *, mode_t); REAL(int, rmdir, const char *); REAL(int, unlink, const char *);
-REAL(int, rename, const char *, const char *); REAL(DIR *, opendir, const char *); REAL(struct dirent *, readdir, DIR *); REAL(int, closedir, DIR *);
+int __real_access(const char *, int); int __wrap_access(const char *, int); REAL(int, mkdir, const char *, mode_t); REAL(int, rmdir, const char *); REAL(int, unlink, const char *);
+REAL(int, rename, const char *, const char *); DIR *__real_opendir(const char *); DIR *__wrap_opendir(const char *);
+struct dirent *__real_readdir(DIR *); struct dirent *__wrap_readdir(DIR *); int __real_closedir(DIR *); int __wrap_closedir(DIR *);
 FILE *__real_fopen(const char *, const char *); FILE *__wrap_fopen(const char *, const char *); REAL(int, remove, const char *); REAL(int, chmod, const char *, mode_t); REAL(int, ftruncate, int, off_t);
 REAL(int, isatty, int); REAL(int, fsync, int);
 int __real_open(const char *, int, ...);
