@@ -51,8 +51,8 @@ typedef struct node {
     size_t size, room;
     uint64_t at;                        /* in the pack */
     time_t when;
-    uint32_t number, opened;
-    uint8_t dir, gone;
+    uint32_t number, opened, change;     /* change: counts the times it was opened to write */
+    uint8_t dir, gone, spilt, waiting;   /* spilt: its bytes are in the file being written; waiting: to be */
 } node;
 typedef struct mount { struct mount *next; char *root; size_t len; int fd; int users; time_t when; } mount;
 typedef struct { node *n; off_t pos; int flags; uint8_t *near; size_t near_n; off_t near_at; } handle;
@@ -80,6 +80,16 @@ static _Atomic int g_folder_n;
 static _Atomic(pthread_t) g_holder;
 static void hold(void) { pthread_mutex_lock(&g_lock); g_holder = pthread_self(); }
 static void let(void) { g_holder = (pthread_t)0; pthread_mutex_unlock(&g_lock); }
+
+/* The console answers EINVAL, among others, for a file to delete or move that is not there: ENOENT, which everyone expects. */
+static int absent(const char *path, int r)
+{
+    if (r == 0 || errno == ENOENT) return r;
+    const int was = errno;
+    struct stat st;
+    errno = __real_stat(path, &st) == 0 ? was : ENOENT;
+    return r;
+}
 
 /* PATH without doubled or last slashes, "." and "..": 0 when it is not from the top or too long */
 static int tidy(const char *path, char *out)
@@ -160,6 +170,13 @@ static void unmount(mount *m)
 }
 
 static int copy_out(node *n, const char *to);
+static void spill_start(node *top);
+static void spill_end(int keep);
+static void spill_add(node *n);
+static int spill_back(node *n);
+static int spill_fd(void);
+static void spill_gone(void);
+static node *g_spill_top;
 
 /* folders of the pack that a new file on the disk needs */
 static void real_parents(const char *path, size_t from)
@@ -234,8 +251,9 @@ int __wrap_open(const char *path, int flags, ...)
     else if (kind == 1) {
         if (!n && !(flags & O_CREAT)) errno = ENOENT;
         else if (n || (has_parent(p, &up) && (n = add(p, up, 0, NULL)))) {
-            if (flags & O_TRUNC) { n->size = 0; n->when = time(NULL); }
-            fd = take_handle(n, flags);
+            if (flags & O_TRUNC) { n->size = 0; n->spilt = 0; n->when = time(NULL); }
+            if (writes) n->change++;
+            if (!writes || !n->spilt || spill_back(n) == 0) fd = take_handle(n, flags);
         }
     } else if (n && !writes) fd = take_handle(n, flags);
     else {      /* the disk's: a new file, or one that comes before the pack's */
@@ -257,9 +275,11 @@ int __wrap_close(int fd)
     if (!h) { let(); errno = EBADF; return -1; }
     node *n = h->n;
     mount *m = n->in;
+    const int flags = h->flags;
     free(h->near);
     *h = (handle){0};
     if (!m && n->room > n->size + 4096 && n->opened == 1) { uint8_t *d = realloc(n->data, n->size ? n->size : 1); if (d) { n->data = d; n->room = n->size ? n->size : 1; } }
+    if (!m && n->opened == 1 && !n->gone && (flags & O_ACCMODE) != O_RDONLY) spill_add(n);
     if (!--n->opened && n->gone) { free(n->data); free(n->path); free(n); }
     if (m && !--m->users && !m->len) { __real_close(m->fd); free(m->root); free(m); }
     let();
@@ -272,15 +292,16 @@ static ssize_t from_pack(handle *h, void *to, size_t want, off_t pos)
     if (pos < 0) { errno = EINVAL; return -1; }
     if ((size_t)pos >= n->size) return 0;
     if (want > n->size - (size_t)pos) want = n->size - (size_t)pos;
-    if (!n->in) { memcpy(to, n->data + pos, want); return (ssize_t)want; }
-    if (want >= (n->size > 64 * NEAR ? NEAR / 8 : NEAR)) return __real_pread(n->in->fd, to, want, (off_t)n->at + pos);
+    if (!n->in && !n->spilt) { memcpy(to, n->data + pos, want); return (ssize_t)want; }
+    const int from = n->in ? n->in->fd : spill_fd();
+    if (want >= (n->size > 64 * NEAR ? NEAR / 8 : NEAR)) return __real_pread(from, to, want, (off_t)n->at + pos);
     /* small reads come from a piece of the pack read at once */
     if (!(h->near_n && pos >= h->near_at && (size_t)(pos - h->near_at) + want <= h->near_n)) {
         const size_t size = n->size < NEAR ? n->size : n->size > 64 * NEAR ? NEAR / 8 : NEAR;
-        if (!h->near && !(h->near = malloc(size))) return __real_pread(n->in->fd, to, want, (off_t)n->at + pos);
+        if (!h->near && !(h->near = malloc(size))) return __real_pread(from, to, want, (off_t)n->at + pos);
         h->near_at = n->size <= NEAR ? 0 : pos;
         const size_t left = n->size - (size_t)h->near_at;
-        const ssize_t got = __real_pread(n->in->fd, h->near, left < size ? left : size, (off_t)n->at + h->near_at);
+        const ssize_t got = __real_pread(from, h->near, left < size ? left : size, (off_t)n->at + h->near_at);
         h->near_n = got > 0 ? (size_t)got : 0;
         if (got <= 0) return got ? got : (errno = EIO, -1);
         if ((size_t)(pos - h->near_at) >= h->near_n) { errno = EIO; return -1; }
@@ -372,7 +393,7 @@ int __wrap_mkdir(const char *path, mode_t mode)
     const int kind = kind_of(path, p, &m);
     int r = 1;
     if (kind && find(p)) { errno = EEXIST; r = -1; }
-    else if (kind == 1) { node *up; r = has_parent(p, &up) && add(p, up, 1, NULL) ? 0 : -1; }
+    else if (kind == 1) { node *up; node *made; r = has_parent(p, &up) && (made = add(p, up, 1, NULL)) ? 0 : -1; if (!r && !up) spill_start(made); }
     else if (kind) real_parents(p, m->len);
     let();
     return r == 1 ? __real_mkdir(path, mode) : r;
@@ -381,7 +402,7 @@ int __wrap_rmdir(const char *path)
 {
     char p[1100];
     mount *m;
-    if (!maybe(path)) return __real_rmdir(path);
+    if (!maybe(path)) return absent(path, __real_rmdir(path));
     hold();
     const int kind = kind_of(path, p, &m);
     node *n = kind ? find(p) : NULL;
@@ -389,16 +410,16 @@ int __wrap_rmdir(const char *path)
     if (n && !n->dir) { errno = ENOTDIR; r = -1; }
     else if (n && n->child) { errno = ENOTEMPTY; r = -1; }
     else if (n) {
-        if (m && !strcmp(p, m->root)) unmount(m); else { drop(n); r = 0; if (kind == 2) __real_rmdir(p); }
+        if (m && !strcmp(p, m->root)) unmount(m); else { if (n == g_spill_top) spill_end(0); drop(n); r = 0; if (kind == 2) __real_rmdir(p); }
     } else if (kind == 1) { errno = ENOENT; r = -1; }
     let();
-    return r == 1 ? __real_rmdir(path) : r;
+    return r == 1 ? absent(path, __real_rmdir(path)) : r;
 }
 int __wrap_unlink(const char *path)
 {
     char p[1100];
     mount *m;
-    if (!maybe(path)) return __real_unlink(path);
+    if (!maybe(path)) return absent(path, __real_unlink(path));
     hold();
     const int kind = kind_of(path, p, &m);
     node *n = kind ? find(p) : NULL;
@@ -408,13 +429,13 @@ int __wrap_unlink(const char *path)
     else if (kind == 1) { errno = ENOENT; r = -1; }
     else if (kind == 2 && (!strcmp(p + m->len, "/" PACK_NAME) || !strcmp(p + m->len, "/" LINK_NAME))) unmount(m);
     let();
-    return r == 1 ? __real_unlink(path) : r;
+    return r == 1 ? absent(path, __real_unlink(path)) : r;
 }
 int __wrap_remove(const char *path)
 {
     struct stat st;
     const int r = look(path, &st);
-    return r == 1 ? __real_remove(path) : r ? r : S_ISDIR(st.st_mode) ? __wrap_rmdir(path) : __wrap_unlink(path);
+    return r == 1 ? absent(path, __real_remove(path)) : r ? r : S_ISDIR(st.st_mode) ? __wrap_rmdir(path) : __wrap_unlink(path);
 }
 
 /* ---- the pack: "ORPACK1\n", the files, then for each file and folder: folder?, its path's length, place, size, path; last where that begins and how many */
@@ -432,7 +453,7 @@ static uint64_t put_files(struct out *o, node *n)
     uint64_t all = 0;
     for (node *c = n->child; c; c = c->next) {
         if (c->dir) all += put_files(o, c);
-        else { static const uint8_t none[64]; if (o->at % 64) put(o, none, 64 - o->at % 64); c->at = o->at; put(o, c->data, c->size); }
+        else if (!c->spilt) { static const uint8_t none[64]; if (o->at % 64) put(o, none, 64 - o->at % 64); c->at = o->at; put(o, c->data, c->size); }
         all++;
     }
     return all;
@@ -446,15 +467,21 @@ static void put_index(struct out *o, node *n, size_t skip)      /* a folder befo
         if (c->dir) put_index(o, c, skip);
     }
 }
+static int g_written_fd;
+static uint64_t g_written_at;
+static char g_written_path[1200];
 static int write_pack(node *n, const char *dest)
 {
     char p[1200], to[1200];
+    const int begun = n == g_spill_top;       /* most of it is in a file already */
     if (__real_mkdir(dest, 0777) != 0) { DIR *d = __real_opendir(dest); if (!d) return -1; int full = 0; for (struct dirent *e; (e = __real_readdir(d));) full |= strcmp(e->d_name, ".") && strcmp(e->d_name, ".."); __real_closedir(d); if (full) { errno = ENOTEMPTY; return -1; } }
     snprintf(p, sizeof p, "%s/" PACK_NAME ".new", dest);
     snprintf(to, sizeof to, "%s/" PACK_NAME, dest);
-    struct out o = {.fd = __real_open(p, O_WRONLY | O_CREAT | O_TRUNC, 0666), .b = malloc(OUT)};
+    if (begun) { spill_end(1); snprintf(p, sizeof p, "%s", g_written_path); }
+    struct out o = {.fd = begun ? g_written_fd : __real_open(p, O_WRONLY | O_CREAT | O_TRUNC, 0666), .b = malloc(OUT)};
     if (o.fd < 0 || !o.b) { const int e = o.fd < 0 ? errno : ENOMEM; if (o.fd >= 0) __real_close(o.fd); free(o.b); __real_rmdir(dest); errno = e; return -1; }
-    put(&o, "ORPACK1\n", 8);
+    if (begun) { o.at = g_written_at; if (o.fd >= 0 && __real_lseek(o.fd, (off_t)o.at, SEEK_SET) < 0) o.bad = errno; }
+    else put(&o, "ORPACK1\n", 8);
     uint64_t end[2];
     end[1] = put_files(&o, n);
     end[0] = o.at;
@@ -465,8 +492,161 @@ static int write_pack(node *n, const char *dest)
     if (__real_close(o.fd) != 0 && !o.bad) o.bad = errno;
     free(o.b);
     if (!o.bad && __real_rename(p, to) != 0) o.bad = errno;
+    if (begun) spill_gone();
     if (o.bad) { __real_unlink(p); __real_rmdir(dest); errno = o.bad; return -1; }
     return 0;
+}
+
+/* ---- written while it is made: a thread of its own takes the files that were closed, 16 MB at a time, and gives their memory back.
+ * A file that another has the bytes of is written once. */
+#define CHUNK ((size_t)16 << 20)
+static struct { int on, fd, stop, bad, running; uint64_t at, saved; pthread_t thread; pthread_cond_t more; node **queue; size_t n, room; } g_spill = {.fd = -1, .more = PTHREAD_COND_INITIALIZER};
+typedef struct { uint64_t a, b, size, at; } known;
+static known *g_known;
+static size_t g_known_n, g_known_room;
+
+static void digest(const uint8_t *p, size_t n, uint64_t *a, uint64_t *b)
+{
+    uint64_t x = 0x9e3779b97f4a7c15ull ^ n, y = 0xc2b2ae3d27d4eb4full + n, w;
+    for (; n >= 8; p += 8, n -= 8) {
+        memcpy(&w, p, 8);
+        x = (x ^ w) * 0xff51afd7ed558ccdull; x ^= x >> 32;
+        y = (y + w) * 0xc4ceb9fe1a85ec53ull; y ^= y >> 29;
+    }
+    for (w = 0; n; n--) w = w << 8 | p[n - 1];
+    x = (x ^ w) * 0xff51afd7ed558ccdull; *a = x ^ x >> 33;
+    y = (y + w) * 0xc4ceb9fe1a85ec53ull; *b = y ^ y >> 31;
+}
+/* where those bytes are already, or the empty place for them */
+static known *known_of(uint64_t a, uint64_t b, uint64_t size)
+{
+    if ((g_known_n + 1) * 2 > g_known_room) {
+        const size_t room = g_known_room ? g_known_room * 2 : 32768;
+        known *k = calloc(room, sizeof *k);
+        if (!k) return NULL;
+        for (size_t i = 0; i < g_known_room; i++) if (g_known[i].size) { size_t at = g_known[i].a % room; while (k[at].size) at = (at + 1) % room; k[at] = g_known[i]; }
+        free(g_known); g_known = k; g_known_room = room;
+    }
+    size_t i = a % g_known_room;
+    while (g_known[i].size && !(g_known[i].a == a && g_known[i].b == b && g_known[i].size == size)) i = (i + 1) % g_known_room;
+    return &g_known[i];
+}
+static int spill_fd(void) { return g_spill.fd; }
+static void spill_gone(void) { g_spill.fd = -1; }
+static int below(const node *n, const node *top) { while (n && n != top) n = n->parent; return n != NULL; }
+static void release(node *n) { if (!--n->opened && n->gone) { free(n->data); free(n->path); free(n); } }
+
+typedef struct { node *n; uint64_t at; uint32_t change; } moved;
+/* with the lock held on both ends; it is let go while the disk works */
+static int spill_some(uint8_t *b)
+{
+    size_t used = 0, taken = 0, out = 0;
+    moved *m = malloc(sizeof *m * (g_spill.n ? g_spill.n : 1));
+    if (!m) return 0;
+    const uint64_t place = g_spill.at;
+    for (; taken < g_spill.n && out < 20000; taken++) {
+        node *n = g_spill.queue[taken];
+        n->waiting = 0;
+        if (n->gone || n->spilt || n->opened > 1 || !n->size || !below(n, g_spill_top)) { release(n); continue; }
+        const size_t pad = (size_t)(-(place + used) & 63);
+        if (used + pad + n->size > CHUNK && used) { n->waiting = 1; break; }
+        if (n->size > CHUNK) { release(n); continue; }          /* at the end, with the rest */
+        uint64_t x, y;
+        digest(n->data, n->size, &x, &y);
+        known *k = known_of(x, y, n->size);
+        if (k && k->size) { g_spill.saved += n->size; m[out++] = (moved){n, k->at, n->change}; continue; }
+        memset(b + used, 0, pad);
+        used += pad;
+        memcpy(b + used, n->data, n->size);
+        if (k) { *k = (known){x, y, n->size, place + used}; g_known_n++; }
+        m[out++] = (moved){n, place + used, n->change};
+        used += n->size;
+    }
+    memmove(g_spill.queue, g_spill.queue + taken, (g_spill.n - taken) * sizeof *g_spill.queue);
+    g_spill.n -= taken;
+    g_spill.at += used;
+    let();
+    int bad = 0;
+    for (size_t d = 0; d < used && !bad;) { const ssize_t w = __real_write(g_spill.fd, b + d, used - d); if (w <= 0) bad = w ? errno : ENOSPC; else d += (size_t)w; }
+    hold();
+    if (bad) g_spill.bad = bad;
+    for (size_t i = 0; i < out; i++) {
+        node *n = m[i].n;
+        if (!bad && !n->gone && n->opened == 1 && n->change == m[i].change) { free(n->data); n->data = NULL; n->room = 0; n->at = m[i].at; n->spilt = 1; }
+        release(n);
+    }
+    free(m);
+    return taken > 0 && !bad;
+}
+static void *spill_thread(void *unused)
+{
+    (void)unused;
+    uint8_t *b = malloc(CHUNK);
+    hold();
+    while (b && !g_spill.bad) {
+        size_t bytes = 0;
+        for (size_t i = 0; i < g_spill.n && bytes < CHUNK; i++) bytes += g_spill.queue[i]->size;
+        if (g_spill.stop && !g_spill.n) break;
+        if (bytes >= CHUNK || g_spill.stop) { spill_some(b); continue; }
+        g_holder = (pthread_t)0;
+        pthread_cond_wait(&g_spill.more, &g_lock);
+        g_holder = pthread_self();
+    }
+    let();
+    free(b);
+    return NULL;
+}
+static void spill_add(node *n)         /* closed after writing */
+{
+    if (!g_spill.on || g_spill.bad || n->waiting || n->spilt || !n->size || !below(n, g_spill_top)) return;
+    if (g_spill.n == g_spill.room) { const size_t room = g_spill.room ? g_spill.room * 2 : 4096; node **q = realloc(g_spill.queue, room * sizeof *q); if (!q) return; g_spill.queue = q; g_spill.room = room; }
+    g_spill.queue[g_spill.n++] = n;
+    n->waiting = 1;
+    n->opened++;        /* the queue's hold on it */
+    if (g_spill.n % 16 == 0 || n->size > (1 << 20)) pthread_cond_signal(&g_spill.more);
+}
+static int spill_back(node *n)          /* opened to change what is in the file: into memory again */
+{
+    uint8_t *d = malloc(n->size ? n->size : 1);
+    if (!d) { errno = ENOSPC; return -1; }
+    for (size_t at = 0; at < n->size;) { const ssize_t r = __real_pread(g_spill.fd, d + at, n->size - at, (off_t)(n->at + at)); if (r <= 0) { free(d); errno = EIO; return -1; } at += (size_t)r; }
+    n->data = d; n->room = n->size ? n->size : 1; n->spilt = 0;
+    return 0;
+}
+static void spill_start(node *top)      /* the lock is held */
+{
+    if (g_spill.on) return;
+    char p[1200];
+    snprintf(p, sizeof p, "%s", top->path);
+    char *s = strrchr(p, '/');
+    snprintf(s, sizeof p - (size_t)(s - p), "/.levels-new");
+    const int fd = __real_open(p, O_RDWR | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) return;
+    if (__real_write(fd, "ORPACK1\n", 8) != 8) { __real_close(fd); __real_unlink(p); return; }
+    snprintf(g_written_path, sizeof g_written_path, "%s", p);
+    g_spill.fd = fd; g_spill.at = 8; g_spill.saved = 0; g_spill.stop = 0; g_spill.bad = 0; g_spill.n = 0;
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, 4u << 20);
+    if (pthread_create(&g_spill.thread, &a, spill_thread, NULL) != 0) { __real_close(fd); __real_unlink(p); g_spill.fd = -1; }
+    else { g_spill.on = 1; g_spill_top = top; }
+    pthread_attr_destroy(&a);
+}
+/* keep: the file goes on as the pack (write_pack), else it is thrown away. The lock is held, and let go while the thread ends. */
+static void spill_end(int keep)
+{
+    if (!g_spill.on) return;
+    if (!keep) { for (size_t i = 0; i < g_spill.n; i++) { g_spill.queue[i]->waiting = 0; release(g_spill.queue[i]); } g_spill.n = 0; }
+    g_spill.stop = 1;
+    pthread_cond_signal(&g_spill.more);
+    let();
+    pthread_join(g_spill.thread, NULL);
+    hold();
+    for (size_t i = 0; i < g_spill.n; i++) { g_spill.queue[i]->waiting = 0; release(g_spill.queue[i]); }
+    g_spill.n = 0; g_spill.on = 0; g_spill_top = NULL;
+    free(g_known); g_known = NULL; g_known_n = g_known_room = 0;
+    g_written_fd = g_spill.fd; g_written_at = g_spill.at;
+    if (!keep) { __real_close(g_spill.fd); __real_unlink(g_written_path); g_spill.fd = -1; }
 }
 
 /* files on the disk beside the pack come before its own */
@@ -631,7 +811,7 @@ int __wrap_rename(const char *a, const char *b)
 {
     char p[1100], q[1100];
     mount *ma, *mb;
-    if (!maybe(a) && !maybe(b)) return __real_rename(a, b);
+    if (!maybe(a) && !maybe(b)) return absent(a, __real_rename(a, b));
     hold();
     const int ka = kind_of(a, p, &ma), kb = kind_of(b, q, &mb);
     node *n = ka ? find(p) : NULL, *was = kb ? find(q) : NULL, *up;
@@ -659,7 +839,7 @@ int __wrap_rename(const char *a, const char *b)
         else if ((r = __real_rename(a, b)) == 0 && was) drop(was);
     }
     let();
-    return r == 1 ? __real_rename(a, b) : r;
+    return r == 1 ? absent(a, __real_rename(a, b)) : r;
 }
 
 /* ---- folders */

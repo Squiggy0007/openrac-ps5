@@ -205,6 +205,24 @@ static void *program_thread(void *p)
     exit(rc);
 }
 
+#ifdef LAUNCHER
+/* once: how fast this console writes, each way there is (disk_speed.c), into disk-speed.txt */
+void openrac_disk_speed(const char *folder, void (*line)(void *, const char *), void *user);
+static void speed_line(void *f, const char *t) { fprintf(f, "%s\n", t); fflush(f); }
+static void *speed_thread(void *p)
+{
+    (void)p;
+    sleep(5);       /* after the launcher's own start */
+    FILE *f = fopen(DATA_DIR "/disk-speed.new", "w");
+    if (!f) return NULL;
+    fprintf(f, "build %s\n", PORT_BUILD);
+    openrac_disk_speed(DATA_DIR, speed_line, f);
+    fclose(f);
+    rename(DATA_DIR "/disk-speed.new", DATA_DIR "/disk-speed.txt");
+    return NULL;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     ps5_fp_ieee();
@@ -276,6 +294,9 @@ int main(int argc, char **argv)
         if (!strcmp(g_run.argv[i], "--levels") && pack_mount(g_run.argv[i + 1])) say("levels in one file");
         if (!strcmp(g_run.argv[i], "--data") && pack_mount(d)) say("disc image read where it is");
     }
+#endif
+#ifdef LAUNCHER
+    if (access(DATA_DIR "/disk-speed.txt", F_OK) != 0) { pthread_t st; if (pthread_create(&st, NULL, speed_thread, NULL) == 0) pthread_detach(st); }
 #endif
     ps5_speed_start();
     say("hide splash = 0x%08x", (unsigned)sceSystemServiceHideSplashScreen());
