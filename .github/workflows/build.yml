@@ -72,21 +72,26 @@ jobs:
         with: {path: .ccache, key: "cc-${{ github.run_id }}", restore-keys: cc-}
       - name: Shader compiler
         run: .github/step.sh ./build.sh tools
+      - name: Python
+        env: {CCACHE_DISABLE: '1'}
+        run: .github/step.sh ./build.sh python
       - name: Game 1
         run: .github/step.sh ./build.sh games rac1-ntsc
       - name: Game 2
         run: .github/step.sh ./build.sh games rac2-ntsc rac2-ntsc2
       - name: Game 3
         run: .github/step.sh ./build.sh games rac3-ntsc
+      - name: Launcher and app
+        run: .github/step.sh ./build.sh app rac1-ntsc rac2-ntsc rac2-ntsc2 rac3-ntsc
       - uses: actions/cache/save@v4
         if: always()
         with: {path: .ccache, key: "cc-${{ github.run_id }}"}
       - name: Symbols
         if: always()
-        run: mkdir -p symbols; for f in work/ps5/openrac-*.ps5; do [ -d "$f" ] && cp "$f/llvm-pie.elf" "symbols/$(basename "$f" .ps5).elf"; done; ls -la symbols work/dist/* || true
+        run: mkdir -p symbols; for f in work/ps5/openrac-*.ps5; do [ -d "$f" ] && cp "$f/llvm-pie.elf" "symbols/$(basename "$f" .ps5).elf"; done; cp work/launcher/openrac-launcher.ps5/llvm-pie.elf symbols/launcher.elf || true; ls -la symbols work/dist || true
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: OpenRAC-PS5, path: "work/dist/**/*.zip", if-no-files-found: warn}
+        with: {name: OpenRAC-PS5, path: "work/dist/*.zip", if-no-files-found: warn}
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: symbols, path: symbols, retention-days: 30, if-no-files-found: warn}
