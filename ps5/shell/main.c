@@ -210,6 +210,9 @@ int main(int argc, char **argv)
     ps5_fp_ieee();
     umask(0);       /* what the app makes can be deleted by the player's file tools, which run as someone else */
     mkdir(DATA_DIR, 0777);
+    /* the logs of the time before stay, as before-... */
+    rename(DATA_DIR "/" LOG_NAME, DATA_DIR "/before-" LOG_NAME);
+    rename(DATA_DIR "/" ERR_NAME, DATA_DIR "/before-" ERR_NAME);
     g_log = open(DATA_DIR "/" LOG_NAME, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     g_errfd = open(DATA_DIR "/" ERR_NAME, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     setvbuf(stderr, NULL, _IONBF, 0);
