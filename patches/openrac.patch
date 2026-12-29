@@ -3331,10 +3331,37 @@ index 234d4f14..1c91244a 100644
  
      // Said with the time it took, which the loading screen covered.
 diff --git a/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp b/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
-index b9fbe583..0516bb3d 100644
+index b9fbe583..4b446561 100644
 --- a/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
 +++ b/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
-@@ -976,16 +976,13 @@ VkPipeline library_for(
+@@ -910,8 +910,8 @@ std::optional<VkPipeline> prewarm_take(const PipelineKey& k, std::uint64_t hash)
+     }
+ }
+ 
+-// Returns the part of key `l` (a library_key) the workers made, waiting for it when it is queued
+-// or being made; null when they have none, and the draw makes it.
++// Returns the part of key `l` (a library_key) the workers made, waiting for it when it is being
++// made; null when they have none, and the draw makes it.
+ VkPipeline library_take(const PipelineKey& l, LibraryPart part) {
+     const PrewarmPart job = prewarm_part(part);
+     auto& table = library_table(part);
+@@ -939,8 +939,13 @@ VkPipeline library_take(const PipelineKey& l, LibraryPart part) {
+             return found->second;
+         }
+ 
+-        // Not the pre-warm's: the draw makes it.
+-        if (!move_to_front(w.queue, l, job) && !is_making(w, l, job)) {
++        // Not being made: the draw makes it, also when it is queued. Every worker may be in the
++        // middle of a whole pipeline, which takes seconds on a slow driver or with a cold cache (the
++        // first session of a build), and the picture would stand still until one was free.
++        if (!is_making(w, l, job)) {
++            std::erase_if(w.queue, [&l, job](const PrewarmJob& queued) {
++                return queued.part == job && same_key(queued.key, l);
++            });
+             return VK_NULL_HANDLE;
+         }
+ 
+@@ -976,16 +981,13 @@ VkPipeline library_for(
  }
  
  // Queues the whole pipeline of key `k` for a worker once, unless it is being made or queued
@@ -3354,7 +3381,7 @@ index b9fbe583..0516bb3d 100644
          && std::ranges::none_of(w.queue, [&k](const PrewarmJob& job) {
                 return job.part == PrewarmPart::Whole && same_key(job.key, k);
             })) {
-@@ -1047,10 +1044,11 @@ VkPipeline link_pipeline(Program& p, const PipelineKey& k, VkShaderModule fragme
+@@ -1047,10 +1049,11 @@ VkPipeline link_pipeline(Program& p, const PipelineKey& k, VkShaderModule fragme
      ++g->libraries.links;
      ++g->submission.pipelines_linked;
  
@@ -3369,6 +3396,72 @@ index b9fbe583..0516bb3d 100644
      }
  
      return pipeline;
+@@ -1099,7 +1102,7 @@ namespace {
+ 
+ // A pre-warm worker: makes each queued job's pipeline or part, in order, until stop is set, or as a
+ // `helper` until the whole game's are made. Runs on its own thread (PipelinePrewarm::workers) and touches nothing but `w` and the device.
+-void run_prewarm_worker(PipelinePrewarm& w, bool helper) {
++void run_prewarm_worker(PipelinePrewarm& w, bool helper, bool parts_only) {
+     profiling::thread_name("Pipeline warmup");
+     std::unique_lock lock(w.mutex);
+ 
+@@ -1109,16 +1112,24 @@ void run_prewarm_worker(PipelinePrewarm& w, bool helper) {
+             return w.stop || (helper && !w.whole_game);
+         };
+ 
+-        w.changed.wait(lock, [&w, &done] { return done() || !w.queue.empty(); });
++        // The first job, or the first part for a worker kept free for those.
++        const auto next = [&w, parts_only] {
++            return std::ranges::find_if(w.queue, [parts_only](const PrewarmJob& queued) {
++                return !parts_only || queued.part != PrewarmPart::Whole;
++            });
++        };
++
++        w.changed.wait(lock, [&w, &done, &next] { return done() || next() != w.queue.end(); });
+ 
+         // Closing, or a helper no longer needed: what is still queued is left.
+         if (done()) {
+             return;
+         }
+ 
+-        const PrewarmJob job = w.queue.front();
++        const auto taken = next();
++        const PrewarmJob job = *taken;
+ 
+-        w.queue.pop_front();
++        w.queue.erase(taken);
+         w.making.emplace_back(job.key, job.part);
+ 
+         // The pipeline is made without the lock, so a draw may queue, find or wait meanwhile.
+@@ -1139,11 +1150,13 @@ void run_prewarm_worker(PipelinePrewarm& w, bool helper) {
+     }
+ }
+ 
+-// Starts `count` workers of `w`.
+-void add_workers(PipelinePrewarm& w, unsigned count, bool helpers) {
++// Starts `count` workers of `w`, with `parts_only` ones that never take a whole pipeline.
++void add_workers(PipelinePrewarm& w, unsigned count, bool helpers, bool parts_only = false) {
+     // Each worker's body, on its own thread until stop_pipeline_prewarm at the latest.
+     for (unsigned n = 0; n < count; ++n) {
+-        w.workers.emplace_back([&w, helpers] { run_prewarm_worker(w, helpers); });
++        w.workers.emplace_back([&w, helpers, parts_only] {
++            run_prewarm_worker(w, helpers, parts_only);
++        });
+     }
+ }
+ 
+@@ -1166,6 +1179,11 @@ void start_workers(PipelinePrewarm& w) {
+     }
+ 
+     add_workers(w, worker_count(), false);
++#if !defined(__ANDROID__)
++    // Two stay free for the parts of a program first drawn in play: its picture waits for them.
++    constexpr unsigned kPartWorkers = 2;
++    add_workers(w, kPartWorkers, false, true);
++#endif
+     w.started = true;
+ }
+ 
 diff --git a/port/polaris/backends/vulkan/presentation/vk_present.cpp b/port/polaris/backends/vulkan/presentation/vk_present.cpp
 index d57e9ca3..4fdebb92 100644
 --- a/port/polaris/backends/vulkan/presentation/vk_present.cpp
