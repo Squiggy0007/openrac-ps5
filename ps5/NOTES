@@ -1,5 +1,6 @@
-- Picking Classic, Balanced or Cinematic, or switching Enhanced graphics on in the launcher, no longer puts the render scale and draw distance back.
-- Diagnostics recordings take a picture now and then even when nothing is slow, to show a fault.
-- Controls: Invert horizontal and vertical can always be switched off, also when they were set for this game and are changed for every game, or the other way round.
-- All games, enhanced graphics: moving things (boxes, raised bridges, what a drone carries) no longer turn black where the bounced light found nothing for them. They take the light around them for the part that is unknown; where it is really dark they stay dark.
-- All games: shorter pauses when something is drawn for the first time (a shop, a new effect). It no longer waits behind other work of the same kind.
+- The newest OpenRAC, with 61 changes since the last one.
+- All games: what stands behind glass and ice stays behind it, as on the PS2.
+- Going Commando: the map screen shows its map again, no endless fall on Tabora in challenge mode, clean glass on the jump pads, fades that fill the screen.
+- Up Your Arsenal: the ship shows the nose picked in Ship Upgrades, its cockpit glass is see-through, the Hacker puzzle shows its pause and help text.
+- Deadlocked: the menus work as they should, and the water ends where the game's does.
+- Size Matters: faster shadows and light, a wider view, and the ships and the boss of the Giant Clank flights are drawn.
