@@ -1,4 +1,4 @@
 - Launcher: every page scrolls all the way back up, and the words above and below what you are on come into view with it instead of being cut off.
 - Launcher: pressing Check now keeps you on that button while it checks.
 - All games, enhanced graphics: the invisible parts of explosions and fading objects are no longer lit, which costs the graphics chip less when one fills the screen. The picture is the same.
-- Diagnostics recordings say which see-through object or explosion is costly.
+- Diagnostics recordings tell much more: small pictures of the slow moments, what each see-through object and explosion costs, the settings and the build. A recording may skip a few frames more than play does.

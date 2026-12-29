@@ -374,6 +374,283 @@ index d0a74f00..d6fe4d0a 100644
  #else
      return 0;
  #endif
+diff --git a/port/game/common/debug/capture.cpp b/port/game/common/debug/capture.cpp
+index a06c5992..74511e6e 100644
+--- a/port/game/common/debug/capture.cpp
++++ b/port/game/common/debug/capture.cpp
+@@ -7,6 +7,7 @@
+ // clipboard, ready to paste. docs/port/PERFORMANCE_CAPTURE.md describes it.
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <chrono>
+ #include <cstdlib>
+ #include <filesystem>
+@@ -18,6 +19,7 @@
+ #include <optional>
+ #include <span>
+ #include <string>
++#include <thread>
+ #include <vector>
+ 
+ #include <SDL3/SDL.h>
+@@ -41,6 +43,7 @@
+ #include "polaris/core/settings/enhanced_rendering.h"
+ #include "polaris/core/settings/render_opt.h"
+ #include "polaris/enhanced/fsr3/fsr3.h"
++#include "polaris/features/scene/screenshot.h"
+ #include "polaris/features/scene/stb_extra.h"
+ #include "polaris/gpu/device.h"
+ #include "program/file_places.h"
+@@ -83,10 +86,32 @@ struct Capture {
+     int pass_sampling = 0;            // one frame in this many split to time its passes; 0 none
+ };
+ 
++// The pictures of the running recording's slow moments: at its start, then where the GPU took longer
++// than a tick, kept apart so that taking one (it stops a frame) disturbs little of what is measured.
++constexpr int kMostPictures = 8;
++constexpr double kPictureGapS = 3.0;
++constexpr int kPictureWidth = 960;
++
++struct Pictures {
++    int taken = 0;
++    double last_s = 0.0;                                    // the recording's time of the last one
++    std::uint64_t seen = 0;                                 // the newest frame looked at
++    bool wanted = false;                                    // the next one is due
++    double slow_ms = 0.0;                                   // the GPU time that asked for the next one
++    std::vector<std::string> told;                          // the report's lines
++    std::shared_ptr<std::atomic<int>> written = std::make_shared<std::atomic<int>>(0);
++};
++
++// One picture's file until it is zipped.
++std::filesystem::path picture_file(int number) {
++    return program::recordings_dir() / std::format("capture_picture_{}.jpg", number);
++}
++
+ // The capture's state. Only the window thread, which draws the overlay, touches it.
+ // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables): the overlay's free functions
+ // carry no state pointer (11.4).
+ Capture g_capture;
++Pictures g_pictures;
+ 
+ // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+ 
+@@ -519,6 +544,14 @@ void begin_capture(const Shown& shown, double seconds, std::string path) {
+         g_capture.pass_sampling = kPassSampling;
+     }
+ 
++#if defined(OPENRAC_PS5)
++    // Two frames a second: the pixels each pass and each see-through object shades, which only a split
++    // frame counts. Its GPU times are true without it, so the others tell them too.
++    g_capture.pass_sampling = 30;
++#endif
++
++    g_pictures = {};
++
+     stats::set_pass_sampling(g_capture.pass_sampling);
+     effects_dump::arm(true);  // snapshots of effects and the game's notes (effects_dump.h)
+     sampler::start();         // where the window and render threads' time goes (common/sampler.h)
+@@ -598,6 +631,21 @@ void add_system_lines(perf_capture::Context& ctx) {
+     add_line(
+         ctx, "build", std::format("OpenRAC {} ({})", build_info::version(), build_info::commit())
+     );
++#if defined(OPENRAC_PS5)
++    // The app's own build, as its launcher tells it.
++    {
++        std::ifstream in("/app0/launcher/build.json");
++        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
++        const std::string key = "\"build\": \"";
++
++        if (const std::size_t at = text.find(key); at != std::string::npos) {
++            const std::size_t from = at + key.size();
++
++            add_line(ctx, "app build", text.substr(from, text.find('"', from) - from));
++        }
++    }
++#endif
++    add_line(ctx, "played", std::format("{:.0f} minutes since the game was started", static_cast<double>(SDL_GetTicks()) / 60000.0));
+     add_line(ctx, "system", system_info::os());
+     add_line(
+         ctx, "processor", std::format("{}, {} memory", system_info::cpu(), system_info::memory())
+@@ -815,6 +863,12 @@ perf_capture::Context context(const Shown& shown) {
+         std::format("{}tile-based GPU, {}", vk::tile_based() ? "" : "not a ", pass_timing_text())
+     );
+     add_sweep_lines(ctx);
++
++    // What each picture in the zip shows.
++    for (const std::string& line : g_pictures.told) {
++        add_line(ctx, "picture", line);
++    }
++
+     const stats::ProcessMemory memory = stats::process_memory();
+ 
+     add_line(
+@@ -893,6 +947,26 @@ bool write_zip(
+         );
+     }
+ 
++    // The pictures, once their writer is done with them; the player's settings of the game.
++    for (int wait = 0; wait < 100 && *g_pictures.written < g_pictures.taken; ++wait) {
++        std::this_thread::sleep_for(std::chrono::milliseconds(50));
++    }
++
++    for (int n = 1; n <= g_pictures.taken; ++n) {
++        if (std::vector<std::uint8_t> bytes = file_bytes(picture_file(n)); !bytes.empty()) {
++            entries.push_back({std::format("{}_picture{}.jpg", base, n), std::move(bytes)});
++        }
++
++        std::filesystem::remove(picture_file(n), ignored);
++    }
++
++    const std::string settings_text = settings::picture_lines();
++
++    entries.push_back(
++        {base + "_settings.ini",
++         std::vector<std::uint8_t>(settings_text.begin(), settings_text.end())}
++    );
++
+     std::string error;
+     const std::filesystem::path zip = dir / (base + ".zip");
+ 
+@@ -1224,6 +1298,97 @@ void step_sweep() {
+ 
+ }  // namespace
+ 
++bool capture_picture_due() {
++    // The sweep measures the settings' cost: nothing may disturb it. A report to a file of its own has
++    // no zip to put pictures in.
++    if (!perf_capture::active() || g_sweep.running || !g_capture.path.empty()
++        || g_pictures.taken >= kMostPictures) {
++        return false;
++    }
++
++    const double now = perf_capture::elapsed_s();
++    const double length = perf_capture::length_s();
++
++    // Not in the last half second, when the report is about to be written.
++    if (length > 0.0 && now > length - 0.5) {
++        return false;
++    }
++
++    // The first shows where the recording was made. One found due stays so until it is taken.
++    if (g_pictures.taken == 0 || g_pictures.wanted) {
++        return true;
++    }
++
++    // The slowest of the newest frames whose GPU time is in; a split one is slower by itself.
++    for (std::size_t back = std::min<std::size_t>(stats::history_size(), 8); back-- > 0;) {
++        const stats::Frame* f = stats::history(back);
++
++        if (f != nullptr && f->serial > g_pictures.seen && f->gpu_frame_ms >= 0.0) {
++            g_pictures.seen = f->serial;
++
++            // A slow one: seen with this frame, a few later.
++            if (!f->passes_split && f->gpu_frame_ms > 17.5
++                && now - g_pictures.last_s >= kPictureGapS) {
++                g_pictures.slow_ms = f->gpu_frame_ms;
++                g_pictures.wanted = true;
++                return true;
++            }
++        }
++    }
++
++    return false;
++}
++
++void capture_picture(std::span<const std::uint8_t> rgba, int width, int height) {
++    const int by = std::max(1, width / kPictureWidth);
++    const int w = width / by, h = height / by;
++    std::vector<std::uint8_t> small(static_cast<std::size_t>(w) * h * 4);
++
++    // Each pixel the average of `by` by `by` of the window's.
++    for (int y = 0; y < h; ++y) {
++        for (int x = 0; x < w; ++x) {
++            std::array<int, 4> sum{};
++
++            for (int v = 0; v < by; ++v) {
++                const std::uint8_t* from =
++                    rgba.data()
++                    + (static_cast<std::size_t>(y * by + v) * width + static_cast<std::size_t>(x) * by)
++                          * 4;
++
++                for (int u = 0; u < by * 4; ++u) {
++                    sum[u % 4] += from[u];
++                }
++            }
++
++            for (int k = 0; k < 4; ++k) {
++                small[(static_cast<std::size_t>(y) * w + x) * 4 + k] =
++                    static_cast<std::uint8_t>(sum[k] / (by * by));
++            }
++        }
++    }
++
++    const double now = perf_capture::elapsed_s();
++    const std::string path = picture_file(++g_pictures.taken).string();
++
++    g_pictures.last_s = now;
++    g_pictures.wanted = false;
++    g_pictures.told.push_back(
++        g_pictures.taken == 1
++            ? std::format("1 at {:.1f} s: the start", now)
++            : std::format("{} at {:.1f} s, tick {}: gpu {:.1f} ms", g_pictures.taken, now, s.tick, g_pictures.slow_ms)
++    );
++    stats::gauge("picture taken", g_pictures.taken);
++    scene::write_image_later(
++        path,
++        scene::ImageFile::Jpg,
++        w,
++        h,
++        std::move(small),
++        "performance capture: a picture of a slow moment",
++        [written = g_pictures.written](bool) { ++*written; }
++    );
++}
++
+ void capture_frame(const Shown& shown) {
+     configure_capture();
+ 
+diff --git a/port/game/common/debug/overlay.h b/port/game/common/debug/overlay.h
+index cd2e0a4a..381c2b6b 100644
+--- a/port/game/common/debug/overlay.h
++++ b/port/game/common/debug/overlay.h
+@@ -736,6 +736,11 @@ std::string capture_badge();
+ // the drawer opens, and writes, copies and announces a finished one. Defined in debug/capture.cpp.
+ void capture_frame(const Shown& shown);
+ 
++// Pictures of a recording's slow moments, small, put into its zip (debug/capture.cpp): whether one is
++// to be taken of this frame, and the window's pixels (RGBA, top row first) for it.
++bool capture_picture_due();
++void capture_picture(std::span<const std::uint8_t> rgba, int width, int height);
++
+ // ---- What is drawn over the game's picture ----
+ 
+ // Draws the marks over the game's picture (`shown`): a ring round the selected moby and the
+diff --git a/port/game/common/debug_overlay.cpp b/port/game/common/debug_overlay.cpp
+index 01749b19..a13c0693 100644
+--- a/port/game/common/debug_overlay.cpp
++++ b/port/game/common/debug_overlay.cpp
+@@ -1953,10 +1953,19 @@ void draw_prepared(const ImDrawData* data) {
+ }
+ 
+ bool prepared_screenshot_pending() {
+-    return s.shot_tick.has_value();
++    return s.shot_tick.has_value() || capture_picture_due();
+ }
+ 
+ void finish_prepared_screenshot(const Shown& shown) {
++    // A recording wants to see this moment.
++    if (capture_picture_due() && shown.window_width > 0 && shown.window_height > 0) {
++        capture_picture(
++            read_window(shown.window_width, shown.window_height),
++            shown.window_width,
++            shown.window_height
++        );
++    }
++
+     // Nothing to write unless a screenshot is asked for.
+     if (s.shot_tick) {
+         const bool photo = s.photo.on;
 diff --git a/port/game/common/frontend.cpp b/port/game/common/frontend.cpp
 index 38f0e6c7..195f14c4 100644
 --- a/port/game/common/frontend.cpp
@@ -2513,6 +2790,31 @@ index 52b035e9..56c2928c 100644
  }
  
  }  // namespace openrac::platform
+diff --git a/port/polaris/backends/vulkan/vk.cpp b/port/polaris/backends/vulkan/vk.cpp
+index 37e09d4e..751900a6 100644
+--- a/port/polaris/backends/vulkan/vk.cpp
++++ b/port/polaris/backends/vulkan/vk.cpp
+@@ -978,4 +978,8 @@ bool split_pass_timing() {
+     return g != nullptr && g->split_pass_timing;
+ }
+ 
++bool sampled_passes_split() {
++    return g != nullptr && g->split_now && stats::pass_sampling() > 0;
++}
++
+ }  // namespace openrac::vk
+diff --git a/port/polaris/backends/vulkan/vk.h b/port/polaris/backends/vulkan/vk.h
+index 2c258172..e7bb7784 100644
+--- a/port/polaris/backends/vulkan/vk.h
++++ b/port/polaris/backends/vulkan/vk.h
+@@ -586,5 +586,7 @@ std::uint32_t vendor_id();
+ // again (the frame is slower while it is on). Off by default; OPENRAC_GPU_PASS_TIMING turns it on.
+ // Without it, a performance capture splits one frame in a few (stats::set_pass_sampling).
+ bool split_pass_timing();
++// Whether the frame being recorded is the one in a few that a performance capture splits.
++bool sampled_passes_split();
+ 
+ }  // namespace openrac::vk
 diff --git a/port/polaris/enhanced/fsr3/prepare_sdk.py b/port/polaris/enhanced/fsr3/prepare_sdk.py
 index 9c40f0e4..3b64e572 100644
 --- a/port/polaris/enhanced/fsr3/prepare_sdk.py
@@ -2781,10 +3083,18 @@ index 90d90de2..147bbacd 100644
 +    return vec4(right.x-left.x,top.x-bottom.x,right.w-left.w,top.w-bottom.w)/(2.*dx);
 +}
 diff --git a/port/polaris/enhanced/renderer/texture_upscale.cpp b/port/polaris/enhanced/renderer/texture_upscale.cpp
-index 76e6fe3f..bf66637b 100644
+index 76e6fe3f..6dd803dd 100644
 --- a/port/polaris/enhanced/renderer/texture_upscale.cpp
 +++ b/port/polaris/enhanced/renderer/texture_upscale.cpp
-@@ -125,6 +125,13 @@ bool TextureUpscaler::reserve(std::size_t bytes, std::uint64_t frame) {
+@@ -9,6 +9,7 @@
+ #include <utility>
+ 
+ #include "common/log.h"
++#include "common/stats.h"
+ #include "enhanced_texture_shaders.h"
+ #include "polaris/assets/textures/texture_pool.h"
+ #include "polaris/backends/vulkan/graph/graph_execution.h"
+@@ -125,6 +126,13 @@ bool TextureUpscaler::reserve(std::size_t bytes, std::uint64_t frame) {
          return false;
      }
  
@@ -2798,7 +3108,7 @@ index 76e6fe3f..bf66637b 100644
      // Keep recently used colours to avoid rebuilding an oversized working set each frame.
      while (m_cache_bytes + bytes > kCacheBudget) {
          Entry* oldest = nullptr;
-@@ -144,6 +151,9 @@ bool TextureUpscaler::reserve(std::size_t bytes, std::uint64_t frame) {
+@@ -144,6 +152,9 @@ bool TextureUpscaler::reserve(std::size_t bytes, std::uint64_t frame) {
  
          // Nothing can be dropped, so there is no room.
          if (!oldest) {
@@ -2808,11 +3118,36 @@ index 76e6fe3f..bf66637b 100644
              return false;
          }
  
+@@ -161,6 +172,16 @@ unsigned TextureUpscaler::prepare(
+         return 0;
+     }
+ 
++    // Once a frame, how full the cache is: it grows over a long session.
++    if (m_told_frame != frame) {
++        m_told_frame = frame;
++        stats::gauge("upscaled textures MB", double(m_cache_bytes) / (1024.0 * 1024.0));
++        stats::gauge("upscaled textures known", double(m_cache.size()));
++        stats::gauge("upscaled textures built", double(m_cache_builds));
++        stats::gauge("upscaled textures without room", double(m_turned_away));
++        m_turned_away = 0;
++    }
++
+     auto& entry = m_cache[source];
+ 
+     entry.last_used = frame;
+@@ -175,6 +196,7 @@ unsigned TextureUpscaler::prepare(
+ 
+     // The result must fit the cache.
+     if (!reserve(bytes, frame)) {
++        ++m_turned_away;
+         return 0;
+     }
+ 
 diff --git a/port/polaris/enhanced/renderer/texture_upscale.h b/port/polaris/enhanced/renderer/texture_upscale.h
-index c37bf802..4cfce797 100644
+index c37bf802..1f1634ed 100644
 --- a/port/polaris/enhanced/renderer/texture_upscale.h
 +++ b/port/polaris/enhanced/renderer/texture_upscale.h
-@@ -71,5 +71,9 @@ private:
+@@ -71,5 +71,11 @@ private:
      std::unordered_map<unsigned, Entry> m_cache;
      std::size_t m_cache_bytes = 0;     // Bytes the cache holds.
      std::uint64_t m_cache_builds = 0;  // Textures built.
@@ -2820,6 +3155,8 @@ index c37bf802..4cfce797 100644
 +    std::uint64_t m_full_frame = ~std::uint64_t{0};
 +    std::size_t m_full_cache_bytes = 0;
 +    std::size_t m_full_bytes = 0;
++    std::uint64_t m_told_frame = ~std::uint64_t{0};  // The last frame its gauges were set in.
++    std::uint64_t m_turned_away = 0;                 // Textures that found no room since.
  };
  }  // namespace openrac::enhanced
 diff --git a/port/polaris/enhanced/tests/water_sampling_gpu.cpp b/port/polaris/enhanced/tests/water_sampling_gpu.cpp
@@ -2971,7 +3308,7 @@ index fa2ff71d..3444fc3f 100644
  
      // Count the groups let through when profiling.
 diff --git a/port/polaris/features/scene/level_layer_draw.cpp b/port/polaris/features/scene/level_layer_draw.cpp
-index 9ead80bc..e62e0afa 100644
+index 9ead80bc..ffa67f21 100644
 --- a/port/polaris/features/scene/level_layer_draw.cpp
 +++ b/port/polaris/features/scene/level_layer_draw.cpp
 @@ -4,6 +4,7 @@
@@ -2982,17 +3319,23 @@ index 9ead80bc..e62e0afa 100644
  #include <array>
  #include <chrono>
  #include <functional>
-@@ -427,7 +428,18 @@ void LevelScene::time_visible_step(const VisibleLayer& drawn, VisibleStep& step)
+@@ -11,6 +12,7 @@
+ #include <stdexcept>
+ 
+ #include "common/stats.h"
++#include "polaris/backends/vulkan/vk.h"
+ #include "polaris/core/frame/colour_graph.h"
+ #include "polaris/core/precise_depth.h"
+ #include "polaris/core/settings/enhanced_rendering.h"
+@@ -427,7 +429,16 @@ void LevelScene::time_visible_step(const VisibleLayer& drawn, VisibleStep& step)
      // Moby steps are timed on their own in the late round, and the glow and effect steps always.
      if (mobys && !state.depth_prepass
          && (state.opaque_colour_phase < 0 || pass == kMobyGlow || step.effects)) {
 -        step.layer_pass.emplace(step.moby_pass_name, stats::kGpu, std::source_location::current());
-+        // GPU timers do not nest: in one frame of eight the see-through steps' time is taken object by
-+        // object instead, so that a recording says which one is costly.
++        // GPU timers do not nest: in the frames whose passes a recording splits, the see-through
++        // steps' time and pixels are taken object by object instead, to tell which one is costly.
 +        step.time_each =
-+            stats::enabled() && (step.effects || pass == kMobyTranslucent)
-+            && std::chrono::steady_clock::now().time_since_epoch() / std::chrono::milliseconds(17) % 8
-+                   == 0;
++            vk::sampled_passes_split() && (step.effects || pass == kMobyTranslucent);
 +
 +        if (!step.time_each) {
 +            step.layer_pass.emplace(
@@ -3002,7 +3345,7 @@ index 9ead80bc..e62e0afa 100644
      }
  }
  
-@@ -454,6 +466,17 @@ const renderer::Shader* LevelScene::select_step_shader(
+@@ -454,6 +465,17 @@ const renderer::Shader* LevelScene::select_step_shader(
      return selected;
  }
  
@@ -3020,7 +3363,7 @@ index 9ead80bc..e62e0afa 100644
  // The colour shader `step` draws with, from the frame's options; the baked probe fallback
  // replaces the general and solid shaders with its own.
  const renderer::Shader* LevelScene::choose_colour_shader(
-@@ -481,7 +504,10 @@ const renderer::Shader* LevelScene::choose_colour_shader(
+@@ -481,7 +503,10 @@ const renderer::Shader* LevelScene::choose_colour_shader(
      // The cheaper probe light is selected within the static blended variants.
      flags.fast_blended =
          !fast_off && !m_sweep_translucent_full
@@ -3033,14 +3376,14 @@ index 9ead80bc..e62e0afa 100644
                                 && m_static_translucent.id() && !specialisation_off;
      flags.early_blended =
 diff --git a/port/polaris/features/scene/level_layer_internal.h b/port/polaris/features/scene/level_layer_internal.h
-index 623660b3..f99985b2 100644
+index 623660b3..c20956ba 100644
 --- a/port/polaris/features/scene/level_layer_internal.h
 +++ b/port/polaris/features/scene/level_layer_internal.h
 @@ -344,6 +344,8 @@ struct LevelScene::VisibleStep {
      renderer::gpu::DrawState how{};                     // How its draws are put into the target.
      bool premultiplied = false;                         // The blend is premultiplied (glass).
      std::optional<stats::Scope> layer_pass;             // The step's GPU timing.
-+    // Each object is timed by itself on the GPU instead of the step (one frame in eight, recorded).
++    // Each object is timed by itself on the GPU instead of the step (a recording's split frames).
 +    bool time_each = false;
  };
  
