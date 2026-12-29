@@ -1819,10 +1819,32 @@ index d5d122b19..4ecefb6a7 100644
      }
  }
 diff --git a/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp b/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
-index 234d4f14b..1c91244a2 100644
+index 234d4f14b..44cb84d0e 100644
 --- a/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
 +++ b/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
-@@ -792,7 +792,6 @@ float finish_pipelines(double seconds, bool whole) {
+@@ -183,16 +183,18 @@ void queue_program_parts(const Program& p, PipelinePrewarm& w) {
+ 
+     std::memset(&part, 0, sizeof part);
+     part.program = p.serial;
+-    part.polygon = 0;
+-    part.viewports = 1;
+     part.dynamic_fixed = fixed_state_dynamic() ? 1 : 0;
+     part.mode_count = p.modes.empty() ? 0 : kLiveModes;
+ 
+-    // Queue the fragment part unless it is made already.
++    // Queue the fragment part unless it is made already. Its key names no viewports, as a draw's
++    // does not (library_key): with them no draw ever found the part, and each made its own in the
++    // middle of a frame, seconds for the mesh shader (the first opening of a vendor's shop).
+     if (!l.fragment.contains(key_bytes(part))) {
+         w.queue.push_front({part, p.vertex, p.fragment, p.layout, PrewarmPart::Fragment});
+     }
+ 
++    part.viewports = 1;
++
+     // Queues the pre-raster part as `part` has it, once.
+     const auto queue_pre_raster = [&] {
+         const bool queued = std::ranges::any_of(w.queue, [&part](const PrewarmJob& job) {
+@@ -792,7 +794,6 @@ float finish_pipelines(double seconds, bool whole) {
      const double waited = detail::seconds_since(prewarm.load->started);
  
      prewarm.load.reset();
@@ -1831,7 +1853,7 @@ index 234d4f14b..1c91244a2 100644
  
      // Said with the time it took, which the loading screen covered.
 diff --git a/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp b/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
-index b9fbe583e..4b4465613 100644
+index b9fbe583e..a1cc53247 100644
 --- a/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
 +++ b/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
 @@ -910,8 +910,8 @@ std::optional<VkPipeline> prewarm_take(const PipelineKey& k, std::uint64_t hash)
@@ -1861,7 +1883,19 @@ index b9fbe583e..4b4465613 100644
              return VK_NULL_HANDLE;
          }
  
-@@ -976,16 +981,13 @@ VkPipeline library_for(
+@@ -967,6 +972,11 @@ VkPipeline library_for(
+         k, p.vertex, fragment, shader ? p.layout : VK_NULL_HANDLE, library_flag(part)
+     );
+ 
++    // A shader part the workers should have had: the frame waited for its compile.
++    if (shader) {
++        ++g->libraries.made_by_draws;
++    }
++
+     // Refused: the draw makes the whole pipeline instead.
+     if (made != VK_NULL_HANDLE) {
+         library_table(part).emplace(key_bytes(l), made);
+@@ -976,16 +986,13 @@ VkPipeline library_for(
  }
  
  // Queues the whole pipeline of key `k` for a worker once, unless it is being made or queued
@@ -1881,7 +1915,7 @@ index b9fbe583e..4b4465613 100644
          && std::ranges::none_of(w.queue, [&k](const PrewarmJob& job) {
                 return job.part == PrewarmPart::Whole && same_key(job.key, k);
             })) {
-@@ -1047,10 +1049,11 @@ VkPipeline link_pipeline(Program& p, const PipelineKey& k, VkShaderModule fragme
+@@ -1047,10 +1054,11 @@ VkPipeline link_pipeline(Program& p, const PipelineKey& k, VkShaderModule fragme
      ++g->libraries.links;
      ++g->submission.pipelines_linked;
  
@@ -1896,7 +1930,7 @@ index b9fbe583e..4b4465613 100644
      }
  
      return pipeline;
-@@ -1099,7 +1102,7 @@ namespace {
+@@ -1099,7 +1107,7 @@ namespace {
  
  // A pre-warm worker: makes each queued job's pipeline or part, in order, until stop is set, or as a
  // `helper` until the whole game's are made. Runs on its own thread (PipelinePrewarm::workers) and touches nothing but `w` and the device.
@@ -1905,7 +1939,7 @@ index b9fbe583e..4b4465613 100644
      profiling::thread_name("Pipeline warmup");
      std::unique_lock lock(w.mutex);
  
-@@ -1109,16 +1112,24 @@ void run_prewarm_worker(PipelinePrewarm& w, bool helper) {
+@@ -1109,16 +1117,24 @@ void run_prewarm_worker(PipelinePrewarm& w, bool helper) {
              return w.stop || (helper && !w.whole_game);
          };
  
@@ -1933,7 +1967,7 @@ index b9fbe583e..4b4465613 100644
          w.making.emplace_back(job.key, job.part);
  
          // The pipeline is made without the lock, so a draw may queue, find or wait meanwhile.
-@@ -1139,11 +1150,13 @@ void run_prewarm_worker(PipelinePrewarm& w, bool helper) {
+@@ -1139,11 +1155,13 @@ void run_prewarm_worker(PipelinePrewarm& w, bool helper) {
      }
  }
  
@@ -1950,7 +1984,7 @@ index b9fbe583e..4b4465613 100644
      }
  }
  
-@@ -1166,6 +1179,11 @@ void start_workers(PipelinePrewarm& w) {
+@@ -1166,6 +1184,11 @@ void start_workers(PipelinePrewarm& w) {
      }
  
      add_workers(w, worker_count(), false);
@@ -1963,10 +1997,10 @@ index b9fbe583e..4b4465613 100644
  }
  
 diff --git a/port/polaris/backends/vulkan/presentation/vk_present.cpp b/port/polaris/backends/vulkan/presentation/vk_present.cpp
-index d57e9ca3e..4fdebb921 100644
+index d57e9ca3e..6957c4fc6 100644
 --- a/port/polaris/backends/vulkan/presentation/vk_present.cpp
 +++ b/port/polaris/backends/vulkan/presentation/vk_present.cpp
-@@ -654,6 +654,10 @@ void publish_counters() {
+@@ -654,6 +654,12 @@ void publish_counters() {
          );
      }
  
@@ -1974,6 +2008,8 @@ index d57e9ca3e..4fdebb921 100644
 +    stats::gauge(
 +        "vk_pipelines_linked_standing", static_cast<double>(g->libraries.linked.size())
 +    );
++    // Shader parts a draw had to compile itself, for want of one made ahead: each may be a stall.
++    stats::gauge("vk_parts_made_by_draws", static_cast<double>(g->libraries.made_by_draws));
      stats::gauge("shader_compile_s", now.shader_compile_s);
      stats::gauge("pipeline_compile_s", g->pipeline_compile_s.load(std::memory_order_relaxed));
      stats::gauge(
@@ -2013,7 +2049,7 @@ index 2c258172f..e7bb7784b 100644
  
  }  // namespace openrac::vk
 diff --git a/port/polaris/backends/vulkan/vk_pipeline_keys.h b/port/polaris/backends/vulkan/vk_pipeline_keys.h
-index 699aec402..8f3b096cd 100644
+index 699aec402..1e8c1d2e5 100644
 --- a/port/polaris/backends/vulkan/vk_pipeline_keys.h
 +++ b/port/polaris/backends/vulkan/vk_pipeline_keys.h
 @@ -204,7 +204,6 @@ struct PipelinePrewarm {
@@ -2032,6 +2068,14 @@ index 699aec402..8f3b096cd 100644
      bool enhanced = false;               // Whether programs drawn only with Enhanced are made too.
      bool stop = false;                   // Set at close: the workers return.
      bool started = false;                // The workers have been started.
+@@ -231,6 +229,7 @@ struct PipelineLibraries {
+     std::unordered_map<VkPipeline, bool> linked;
+     std::uint64_t links = 0;         // Pipelines linked at a draw, since the backend opened.
+     std::uint64_t replacements = 0;  // Linked ones a whole one has replaced.
++    std::uint64_t made_by_draws = 0;  // Shader parts a draw compiled, for want of one made ahead.
+ };
+ 
+ // Where a key of the manifest comes from.
 diff --git a/port/polaris/core/frame/world_colour.cpp b/port/polaris/core/frame/world_colour.cpp
 index f3ce80c2a..58b5ff38b 100644
 --- a/port/polaris/core/frame/world_colour.cpp
