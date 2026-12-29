@@ -1,5 +1,7 @@
 # OpenRAC for PS5 (unofficial)
 
+> **A personal, unofficial build.** It is not made, endorsed or supported by the OpenRAC project. Please do not take problems with it to them.
+
 [OpenRAC](https://github.com/OpenRAC/OpenRAC), the native port of the PlayStation 2 Ratchet & Clank games, built as a PS5 homebrew app.
 OpenRAC's own code is used as it is, with [a few lines](patches/openrac.patch) for the console.
 
