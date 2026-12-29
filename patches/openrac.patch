@@ -2952,11 +2952,57 @@ index 44d5b90c..94a51886 100644
      // 64-character SHA-256 digest.
      const auto& game = data["game"].string();
  
+diff --git a/port/polaris/features/scene/level_group_draw.cpp b/port/polaris/features/scene/level_group_draw.cpp
+index fa2ff71d..3444fc3f 100644
+--- a/port/polaris/features/scene/level_group_draw.cpp
++++ b/port/polaris/features/scene/level_group_draw.cpp
+@@ -94,6 +94,13 @@ void LevelScene::draw_visible_group(VisibleLayer& drawn, VisibleStep& step, std:
+         return;
+     }
+ 
++    std::optional<stats::Scope> object;
++
++    // A recorded frame that times each object: under its model's name.
++    if (step.time_each) {
++        object.emplace(std::string(step.moby_pass_name) + ": " + m_models[group.g.model].name, stats::kGpu);
++    }
++
+     group.group_rigid = step.rigid_prepass && !group.g.floats_on_water;
+ 
+     // Count the groups let through when profiling.
 diff --git a/port/polaris/features/scene/level_layer_draw.cpp b/port/polaris/features/scene/level_layer_draw.cpp
-index 9ead80bc..22eb3ea4 100644
+index 9ead80bc..e62e0afa 100644
 --- a/port/polaris/features/scene/level_layer_draw.cpp
 +++ b/port/polaris/features/scene/level_layer_draw.cpp
-@@ -454,6 +454,17 @@ const renderer::Shader* LevelScene::select_step_shader(
+@@ -4,6 +4,7 @@
+ // The steps of one layer's draw (LevelScene): the shaders, the lights and the state of each step.
+ 
+ #include <algorithm>
++#include <chrono>
+ #include <array>
+ #include <chrono>
+ #include <functional>
+@@ -427,7 +428,18 @@ void LevelScene::time_visible_step(const VisibleLayer& drawn, VisibleStep& step)
+     // Moby steps are timed on their own in the late round, and the glow and effect steps always.
+     if (mobys && !state.depth_prepass
+         && (state.opaque_colour_phase < 0 || pass == kMobyGlow || step.effects)) {
+-        step.layer_pass.emplace(step.moby_pass_name, stats::kGpu, std::source_location::current());
++        // GPU timers do not nest: in one frame of eight the see-through steps' time is taken object by
++        // object instead, so that a recording says which one is costly.
++        step.time_each =
++            stats::enabled() && (step.effects || pass == kMobyTranslucent)
++            && std::chrono::steady_clock::now().time_since_epoch() / std::chrono::milliseconds(17) % 8
++                   == 0;
++
++        if (!step.time_each) {
++            step.layer_pass.emplace(
++                step.moby_pass_name, stats::kGpu, std::source_location::current()
++            );
++        }
+     }
+ }
+ 
+@@ -454,6 +466,17 @@ const renderer::Shader* LevelScene::select_step_shader(
      return selected;
  }
  
@@ -2974,7 +3020,7 @@ index 9ead80bc..22eb3ea4 100644
  // The colour shader `step` draws with, from the frame's options; the baked probe fallback
  // replaces the general and solid shaders with its own.
  const renderer::Shader* LevelScene::choose_colour_shader(
-@@ -481,7 +492,10 @@ const renderer::Shader* LevelScene::choose_colour_shader(
+@@ -481,7 +504,10 @@ const renderer::Shader* LevelScene::choose_colour_shader(
      // The cheaper probe light is selected within the static blended variants.
      flags.fast_blended =
          !fast_off && !m_sweep_translucent_full
@@ -2986,6 +3032,19 @@ index 9ead80bc..22eb3ea4 100644
      flags.static_translucent = !state.depth_prepass && !mobys && pass == 2
                                 && m_static_translucent.id() && !specialisation_off;
      flags.early_blended =
+diff --git a/port/polaris/features/scene/level_layer_internal.h b/port/polaris/features/scene/level_layer_internal.h
+index 623660b3..f99985b2 100644
+--- a/port/polaris/features/scene/level_layer_internal.h
++++ b/port/polaris/features/scene/level_layer_internal.h
+@@ -344,6 +344,8 @@ struct LevelScene::VisibleStep {
+     renderer::gpu::DrawState how{};                     // How its draws are put into the target.
+     bool premultiplied = false;                         // The blend is premultiplied (glass).
+     std::optional<stats::Scope> layer_pass;             // The step's GPU timing.
++    // Each object is timed by itself on the GPU instead of the step (one frame in eight, recorded).
++    bool time_each = false;
+ };
+ 
+ // One group drawn in a step: its instances and the run of primitives being joined.
 diff --git a/port/polaris/shaders/viewer/mesh.frag b/port/polaris/shaders/viewer/mesh.frag
 index 8d442038..db275d51 100644
 --- a/port/polaris/shaders/viewer/mesh.frag
