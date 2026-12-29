@@ -1,3 +1,15 @@
+diff --git a/docs/port/RENDER_PERF.md b/docs/port/RENDER_PERF.md
+index 62c020ba..38858e15 100644
+--- a/docs/port/RENDER_PERF.md
++++ b/docs/port/RENDER_PERF.md
+@@ -108,6 +108,7 @@ select Normal. `set()` in the tests switches a registry entry on at any detail.
+ | `water-strip-cull` | on | none (exact) | Enhanced water: a strip whose box, grown by four units for the waves, lies outside the view is not drawn. The game sends water strips the camera cannot see, and each one costs its dense triangles' vertex work and binning. |
+ | `early-lighting-quarter` | on at Normal cache quality | 5% of pixels by at most 64 | Early lighting (GI and the near cascades' look-up) runs once per 4x4 pixels instead of 2x2, a quarter of the compute work; the colour passes pick the nearest of the cell's samples as before. Lighting edges are coarser. |
+ | `blended-early-light` | on at Low detail | 25% of pixels, any value | The static blended passes (the soft fringes of leaves and bushes, glass) read the early lighting the opaque passes cached, from the cached surface they lie on, and that of the nearest cached surface where they lie on none (the original lighting only with no cached surface around). The fringes then match their opaque cores. Probe light per blended pixel costs about 2.5 ms at native 1080p on the Odin 3. |
++| `blended-vertex-light` | on | 25% of pixels, 16/255 (expected, not measured) | The blended passes (static and mobys) gather the baked light on the vertices. A pixel reads it off its triangle's corners where they agree (`vertex_light` in `mesh.frag`) and gathers its own elsewhere. Sun, shadows and local lights stay per pixel. |
+ | `shadow-far-quarter` | on at Low detail | 25% of pixels, any value | With `shadow-far-alternate`, a frame draws one far sun cascade in turn (1, 2, 1, 3): cascade 1 every other frame, 2 and 3 every fourth, each kept while this frame's receivers fit inside it as drawn. On the Odin 3 at native 1080p cascades 2 and 3 together cost about 1.5 ms in the frames that draw them. |
+ | `vk-pass-tape` | on, Adreno before 650 | none (exact) | A deferred pass's commands are kept on the CPU and recorded into the frame's own buffer at the pass's end, not into a secondary buffer. Adreno before 650 turns its low-resolution Z off for a pass run from a secondary buffer ([vk-pass-tape](#vk-pass-tape-lrz-on-older-adreno)). |
+ | `texture-identity-cache` | on | none (exact) | A level's picture identities (the SHA-256 the material rules match) are kept in the cache folder between runs and found by a cheap XXH3 key, so a load hashes only new pictures ([texture-identity-cache](#texture-identity-cache-picture-identities-kept)). |
 diff --git a/port/cmake/Dependencies.cmake b/port/cmake/Dependencies.cmake
 index c1d4af97..06a70b84 100644
 --- a/port/cmake/Dependencies.cmake
@@ -319,6 +331,26 @@ index dbb7f16b..bcba6323 100644
  #else
  
  bool available() {
+diff --git a/port/common/stats.h b/port/common/stats.h
+index 36435395..7146dca9 100644
+--- a/port/common/stats.h
++++ b/port/common/stats.h
+@@ -69,6 +69,15 @@ inline void count(Counter counter, std::uint64_t by = 1) {
+     g_counters[static_cast<std::size_t>(counter)] += by;
+ }
+ 
++// Adds `draws` draw calls of `triangles` triangles in all to the open frame. The thread's counters
++// are found once: where thread-locals are emulated (the PS5) finding them is a call each time.
++inline void count_draws(std::uint64_t draws, std::uint64_t triangles) {
++    auto& counters = g_counters;
++
++    counters[static_cast<std::size_t>(Counter::DrawCalls)] += draws;
++    counters[static_cast<std::size_t>(Counter::Triangles)] += triangles;
++}
++
+ // ---- Who is looking ----
+ 
+ // Whether any client wants the measurements, set by set_enabled. Atomic, relaxed: set_enabled
 diff --git a/port/common/system_info.cpp b/port/common/system_info.cpp
 index d0a74f00..d6fe4d0a 100644
 --- a/port/common/system_info.cpp
@@ -375,7 +407,7 @@ index d0a74f00..d6fe4d0a 100644
      return 0;
  #endif
 diff --git a/port/game/common/debug/capture.cpp b/port/game/common/debug/capture.cpp
-index a06c5992..74511e6e 100644
+index a06c5992..93bc2f24 100644
 --- a/port/game/common/debug/capture.cpp
 +++ b/port/game/common/debug/capture.cpp
 @@ -7,6 +7,7 @@
@@ -435,7 +467,17 @@ index a06c5992..74511e6e 100644
  
  // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
  
-@@ -519,6 +544,14 @@ void begin_capture(const Shown& shown, double seconds, std::string path) {
+@@ -208,6 +233,9 @@ constexpr SweepStep kSweep[] = {
+     {"as set, blended passes with probe light (blended-early-light off)",
+      [](settings::Settings&) {},
+      renderer::render_opt::Opt::BlendedEarlyLight},
++    {"as set, blended passes gather baked light in each pixel (blended-vertex-light off)",
++     [](settings::Settings&) {},
++     renderer::render_opt::Opt::BlendedVertexLight},
+     {"as set, motion blur flood at full size (motion-blur-half-flood off)",
+      [](settings::Settings&) {},
+      renderer::render_opt::Opt::MotionBlurHalfFlood},
+@@ -519,6 +547,14 @@ void begin_capture(const Shown& shown, double seconds, std::string path) {
          g_capture.pass_sampling = kPassSampling;
      }
  
@@ -450,7 +492,7 @@ index a06c5992..74511e6e 100644
      stats::set_pass_sampling(g_capture.pass_sampling);
      effects_dump::arm(true);  // snapshots of effects and the game's notes (effects_dump.h)
      sampler::start();         // where the window and render threads' time goes (common/sampler.h)
-@@ -598,6 +631,21 @@ void add_system_lines(perf_capture::Context& ctx) {
+@@ -598,6 +634,21 @@ void add_system_lines(perf_capture::Context& ctx) {
      add_line(
          ctx, "build", std::format("OpenRAC {} ({})", build_info::version(), build_info::commit())
      );
@@ -472,7 +514,7 @@ index a06c5992..74511e6e 100644
      add_line(ctx, "system", system_info::os());
      add_line(
          ctx, "processor", std::format("{}, {} memory", system_info::cpu(), system_info::memory())
-@@ -815,6 +863,12 @@ perf_capture::Context context(const Shown& shown) {
+@@ -815,6 +866,12 @@ perf_capture::Context context(const Shown& shown) {
          std::format("{}tile-based GPU, {}", vk::tile_based() ? "" : "not a ", pass_timing_text())
      );
      add_sweep_lines(ctx);
@@ -485,7 +527,7 @@ index a06c5992..74511e6e 100644
      const stats::ProcessMemory memory = stats::process_memory();
  
      add_line(
-@@ -893,6 +947,26 @@ bool write_zip(
+@@ -893,6 +950,26 @@ bool write_zip(
          );
      }
  
@@ -512,7 +554,7 @@ index a06c5992..74511e6e 100644
      std::string error;
      const std::filesystem::path zip = dir / (base + ".zip");
  
-@@ -1224,6 +1298,97 @@ void step_sweep() {
+@@ -1224,6 +1301,97 @@ void step_sweep() {
  
  }  // namespace
  
@@ -610,6 +652,57 @@ index a06c5992..74511e6e 100644
  void capture_frame(const Shown& shown) {
      configure_capture();
  
+diff --git a/port/game/common/debug/menu_items.cpp b/port/game/common/debug/menu_items.cpp
+index a4500f51..cbb945eb 100644
+--- a/port/game/common/debug/menu_items.cpp
++++ b/port/game/common/debug/menu_items.cpp
+@@ -31,6 +31,7 @@
+ #include "openrac/match_room.h"
+ #include "openrac/sound_engine.h"
+ #include "options_menu.h"
++#include "polaris/core/settings/render_opt.h"
+ #include "polaris/assets/textures/pcsx2_pack.h"
+ #include "polaris/assets/textures/texture_pack.h"
+ #include "polaris/core/settings/enhanced_rendering.h"
+@@ -960,6 +961,9 @@ std::optional<Item> capture_item(Id id, std::uint8_t /*where*/) {
+             it.shown = !capture_pending();
+             it.label = std::format("Graphics sweep ({:.0f} s)", settings_sweep_seconds());
+             return it;
++        case Id::QuickClearLight:
++            it.on = renderer::render_opt::enabled(renderer::render_opt::Opt::BlendedVertexLight);
++            return it;
+         case Id::SlowCpu:
+             it.shown = slow_cpu::available();
+             it.value = slow_cpu_name();
+@@ -1138,6 +1142,7 @@ ItemPart item_part(Id id) {
+         case Id::RecordLength:
+         case Id::RecordSweep:
+         case Id::SlowCpu:
++        case Id::QuickClearLight:
+             return &capture_item;
+         case Id::PhotoModeKeys:
+             return &photo_mode_keys_item;
+@@ -1787,6 +1792,12 @@ std::optional<bool> capture_act(Id id, int by) {
+         case Id::RecordSweep:
+             toggle_settings_sweep();
+             return true;
++        case Id::QuickClearLight:
++            renderer::render_opt::set(
++                renderer::render_opt::Opt::BlendedVertexLight,
++                !renderer::render_opt::enabled(renderer::render_opt::Opt::BlendedVertexLight)
++            );
++            return false;
+         case Id::SlowCpu:
+             step_slow_cpu(by);
+             return false;
+@@ -1938,6 +1949,7 @@ ActPart act_part(Id id) {
+         case Id::RecordLength:
+         case Id::RecordSweep:
+         case Id::SlowCpu:
++        case Id::QuickClearLight:
+             return &capture_act;
+         case Id::Count:  // no entry
+             return nullptr;
 diff --git a/port/game/common/debug/overlay.h b/port/game/common/debug/overlay.h
 index cd2e0a4a..381c2b6b 100644
 --- a/port/game/common/debug/overlay.h
@@ -1012,6 +1105,32 @@ index 2a1e32a3..7d03d360 100644
 +}
 +
  }  // namespace openrac::frontend
+diff --git a/port/game/common/frontend/scene_hud.cpp b/port/game/common/frontend/scene_hud.cpp
+index 800efefb..55a95b74 100644
+--- a/port/game/common/frontend/scene_hud.cpp
++++ b/port/game/common/frontend/scene_hud.cpp
+@@ -10,6 +10,7 @@
+ #include <vector>
+ 
+ #include "common/log.h"
++#include "common/stats.h"
+ #include "frontend.h"
+ #include "game/common/frontend/effects_dump.h"
+ #include "game/common/frontend/geometry.h"
+@@ -330,7 +331,12 @@ void retain_world(
+         owner.frame.samples_dropped();
+     }
+ 
+-    owner.frame.blit_to(owner.last_world.id(), target.width, target.height);
++    {
++        // A full-screen copy in every tick that draws a level.
++        const stats::Scope copy("world kept", stats::kGpu);
++
++        owner.frame.blit_to(owner.last_world.id(), target.width, target.height);
++    }
+ 
+     // A split screen's world is its players' pictures. Those the 2D path draws at their place are not
+     // on the frame yet, so all of them are put on the copy: without them it is the clear colour alone.
 diff --git a/port/game/common/frontend/state.h b/port/game/common/frontend/state.h
 index f47f1dc6..3bfa8b59 100644
 --- a/port/game/common/frontend/state.h
@@ -1068,6 +1187,41 @@ index f47f1dc6..3bfa8b59 100644
  
  // Whether the frame cap lets a frame start now (frontend/interpolation.cpp).
  bool frame_due(std::chrono::steady_clock::time_point now);
+diff --git a/port/game/common/menu_catalog.cpp b/port/game/common/menu_catalog.cpp
+index c281c8c4..2e973f72 100644
+--- a/port/game/common/menu_catalog.cpp
++++ b/port/game/common/menu_catalog.cpp
+@@ -344,6 +344,10 @@ constexpr Entry kEntries[] = {
+     {Id::SlowCpu, Tab::Developer, "Performance", kChoice, kA, "Simulate slow CPU",
+      "Makes each frame's work take longer, as on a weaker device's processor, to test how the "
+      "game copes."},
++    {Id::QuickClearLight, Tab::Developer, "Performance", kSwitch, kA, "Quick see-through lighting",
++     "Enhanced graphics: grass, glass and explosions work out the light that bounces off the world "
++     "at their corners, not in every pixel. Switch it off to compare the picture. On again at the "
++     "next start."},
+     // ---- Storage ----
+     {Id::FilePlaces, Tab::Files, "This game's folders", kPanel, kA, "Folders",
+      "Where OpenRAC keeps what it saves. Pick a row to open its folder; when it cannot be "
+@@ -510,6 +514,7 @@ constexpr std::array<const char*, kIds> kOptionNames = {
+     "record_length",
+     "record_sweep",
+     "slow_cpu",
++    "quick_clear_light",
+     "file_places",
+     "quit",
+ };
+diff --git a/port/game/common/menu_catalog.h b/port/game/common/menu_catalog.h
+index 213795bf..c1dea633 100644
+--- a/port/game/common/menu_catalog.h
++++ b/port/game/common/menu_catalog.h
+@@ -181,6 +181,7 @@ enum class Id : std::uint8_t {
+     RecordLength,
+     RecordSweep,
+     SlowCpu,
++    QuickClearLight,
+     // Files
+     FilePlaces,
+     // Program
 diff --git a/port/game/common/mod_library.cpp b/port/game/common/mod_library.cpp
 index 3070088f..4026f394 100644
 --- a/port/game/common/mod_library.cpp
@@ -2790,11 +2944,374 @@ index 52b035e9..56c2928c 100644
  }
  
  }  // namespace openrac::platform
+diff --git a/port/polaris/assets/textures/texture_pool.cpp b/port/polaris/assets/textures/texture_pool.cpp
+index 904a9494..a3190e84 100644
+--- a/port/polaris/assets/textures/texture_pool.cpp
++++ b/port/polaris/assets/textures/texture_pool.cpp
+@@ -1123,18 +1123,51 @@ void TexturePool::rest_field(Entry& e, TextureHandle handle) {
+     });
+ }
+ 
++std::optional<std::uint32_t> TexturePool::keep_frames(const Entry& entry) {
++    // A free entry, or one kept until it is removed.
++    if (!entry.live) {
++        return std::nullopt;
++    }
++
++    // A picture that is another one every frame.
++    if (entry.passing) {
++        return kKeepPassingFrames;
++    }
++
++    // A PCSX2 picture stays longer: making it again is a big upload, where the game's own texture
++    // is a small one.
++    if (entry.from_upload || entry.field) {
++        return entry.pcsx2_replacement ? kKeepPcsx2Frames : kKeepFrames;
++    }
++
++    // A 2D image. A pack's picture of one is kept: made again, it would show the game's own until
++    // the pack is read, and an image that changes every tick has none.
++    if (entry.ui_hash != 0 && !entry.pack_replacement && !entry.pcsx2_replacement) {
++        return kKeepUiFrames;
++    }
++
++    return std::nullopt;
++}
++
++void TexturePool::forget_ui_image(std::uint64_t hash, TextureHandle handle) {
++    // Made with the pack shown, or with it hidden.
++    for (auto* images : {&m_ui_images, &m_ui_game_images}) {
++        // Only its own: an image made again since has the same hash.
++        if (const auto found = images->find(hash);
++            found != images->end() && found->second == handle) {
++            images->erase(found);
++        }
++    }
++}
++
+ void TexturePool::retire_unused() {
+     // Retire the textures not used for a while.
+     for (std::size_t i = 0; i < m_entries.size(); ++i) {
+         Entry& e = m_entries[i];
+-        // A PCSX2 picture stays longer: making it again is a big upload, where the game's own
+-        // texture is a small one.
+-        const std::uint64_t keep = e.passing             ? kKeepPassingFrames
+-                                   : e.pcsx2_replacement ? kKeepPcsx2Frames
+-                                                         : kKeepFrames;
+-
+-        // A live upload, field or passing image used within its keep time stays.
+-        if (!e.live || !(e.from_upload || e.field || e.passing) || m_frame - e.last_used < keep) {
++        const std::optional<std::uint32_t> keep = keep_frames(e);
++
++        // A texture kept until it is removed, or used within its keep time, stays.
++        if (!keep || m_frame - e.last_used < *keep) {
+             continue;
+         }
+ 
+@@ -1155,14 +1188,9 @@ void TexturePool::retire_unused() {
+             rest_field(e, handle);
+         }
+ 
+-        // Found by its content until now, with the pack shown or hidden.
+-        if (e.passing) {
+-            const auto its = [handle](const auto& image) {
+-                return image.second == handle;
+-            };
+-
+-            std::erase_if(m_ui_images, its);
+-            std::erase_if(m_ui_game_images, its);
++        // A 2D image was found by its content until now.
++        if (!e.from_upload && !e.field) {
++            forget_ui_image(e.ui_hash, handle);
+         }
+ 
+         // The handle goes to the next conversion, and the field found by it (distance_field) with
+@@ -1214,6 +1242,8 @@ void TexturePool::end_frame() {
+ 
+     note_pcsx2_cache();
+     retire_unused();
++    // In a recording: grows without end only if something is made again and again and never let go.
++    stats::gauge("textures kept", static_cast<double>(m_entries.size() - m_free.size()));
+ }
+ 
+ std::size_t TexturePool::size() const {
+diff --git a/port/polaris/assets/textures/texture_pool.h b/port/polaris/assets/textures/texture_pool.h
+index b6bedb5a..85136f9d 100644
+--- a/port/polaris/assets/textures/texture_pool.h
++++ b/port/polaris/assets/textures/texture_pool.h
+@@ -230,8 +230,9 @@ public:
+     }
+ 
+     // The texture of an image of the game's (renderer::UiImage) whose content hashes to `hash`: made
+-    // from `image` the first time, the same handle from then on (for the pool's life, unless
+-    // set_passing). Its alpha is the game's (0x80 opaque); bilinear, one level.
++    // from `image` the first time, the same handle from then on, until nothing has drawn it for
++    // kKeepUiFrames frames (sooner with set_passing; a pack's picture of it is kept for the pool's
++    // life). Its alpha is the game's (0x80 opaque); bilinear, one level.
+     // A texture pack's picture stands in for it (texture_pack.h, by its RGBA texels; or a
+     // PCSX2-format pack's, by `indexed`'s indices and palette when given).
+     TextureHandle ui_image(
+@@ -346,13 +347,17 @@ public:
+     void release_gpu();
+ 
+     // Once per frame: forget conversions of game uploads, and distance fields, that no draw has
+-    // used for kKeepFrames frames, and passing images sooner.
++    // used for kKeepFrames frames, passing images sooner and other 2D images later.
+     void end_frame();
+ 
+     // The frames an unused conversion is kept for.
+     static constexpr std::uint32_t kKeepFrames = 120;
+     // The same for a passing image (set_passing): longer than a frame that waits its turn.
+     static constexpr std::uint32_t kKeepPassingFrames = 8;
++    // The same for any other image of the game's (ui_image): 20 s at 60 fps. An effect's image can
++    // be a new one every tick (rac1's Aridia makes 30 new ones a second), and kept for good they
++    // filled the memory for as long as the game ran.
++    static constexpr std::uint32_t kKeepUiFrames = 1200;
+     // The same for a texture a PCSX2 pack replaced: 10 s at 120 fps. Its picture is big to upload
+     // again, and a game that cycles textures (an animation, a palette) brings it back.
+     static constexpr std::uint32_t kKeepPcsx2Frames = 1200;
+@@ -535,6 +540,11 @@ private:
+     void rest_field(Entry& e, TextureHandle handle);
+     // The uploads and fields not used for a while, retired.
+     void retire_unused();
++    // Returns the frames `entry` stays unused before retire_unused() lets it go; nothing for a
++    // texture kept until it is removed.
++    static std::optional<std::uint32_t> keep_frames(const Entry& entry);
++    // Forgets that ui_image() made `handle` for the image hash `hash`, with the pack shown or not.
++    void forget_ui_image(std::uint64_t hash, TextureHandle handle);
+     // The GPU textures entry `e` holds (its own and its frames'), deleted.
+     void delete_gpu(Entry& e);
+     // For the dump (texture_pack::CycleWatch): `texture` drawn from the upload at `tex0`.
+diff --git a/port/polaris/backends/vulkan/draw/gpu_draw.inc b/port/polaris/backends/vulkan/draw/gpu_draw.inc
+index a81dffd1..f5e6f703 100644
+--- a/port/polaris/backends/vulkan/draw/gpu_draw.inc
++++ b/port/polaris/backends/vulkan/draw/gpu_draw.inc
+@@ -560,8 +560,7 @@ bool gpu_submit_draw(
+     }
+     const auto command = static_cast<unsigned>(page.commands.size());
+     page.commands.push_back({count, first, batch.group, static_cast<std::uint32_t>(base_vertex)});
+-    stats::count(stats::Counter::DrawCalls);
+-    stats::count(stats::Counter::Triangles, std::uint64_t(count / 3) * page.groups[batch.group][2]);
++    stats::count_draws(1, std::uint64_t(count / 3) * page.groups[batch.group][2]);
+     draw(
+         VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+         static_cast<int>(count),
+@@ -605,13 +604,14 @@ bool gpu_submit_ranges(
+         throw std::runtime_error("GPU indirect page command capacity exceeded");
+     }
+     const auto first = static_cast<unsigned>(page.commands.size());
++    std::uint64_t triangles = 0;
++
+     for (const auto range : ranges) {
+         page.commands.push_back({range.count, range.first, range.group, 0});
+-        stats::count(stats::Counter::DrawCalls);
+-        stats::count(
+-            stats::Counter::Triangles, std::uint64_t(range.count / 3) * page.groups[range.group][2]
+-        );
++        triangles += std::uint64_t(range.count / 3) * page.groups[range.group][2];
+     }
++
++    stats::count_draws(ranges.size(), triangles);
+     draw(
+         VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+         static_cast<int>(ranges.front().count),
+diff --git a/port/polaris/backends/vulkan/draw/vk_draw.cpp b/port/polaris/backends/vulkan/draw/vk_draw.cpp
+index 129cbdcb..e6a373c1 100644
+--- a/port/polaris/backends/vulkan/draw/vk_draw.cpp
++++ b/port/polaris/backends/vulkan/draw/vk_draw.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <atomic>
+ #include <bit>
+ #include <chrono>
+ #include <cstddef>
+@@ -52,15 +53,29 @@ SubmissionScope& submission_scope() {
+ 
+     return scope;
+ }
++
++// How many ScopedDrawSubmissionProfiles are open, on any thread. While there is none, which is
++// always but in a profile's run, no draw looks for its thread's scope.
++// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): counts the scopes themselves
++constinit std::atomic<int> g_open_scopes = 0;
++
++// The profile this thread was lent, or null.
++DrawSubmissionProfile* lent_profile() {
++    return g_open_scopes.load(std::memory_order_relaxed) > 0 ? submission_scope().profile : nullptr;
++}
+ }  // namespace
+ 
+ ScopedDrawSubmissionProfile::ScopedDrawSubmissionProfile(DrawSubmissionProfile& profile)
+     : m_previous(std::exchange(submission_scope().profile, &profile)),
+-      m_previous_draw(std::exchange(submission_scope().previous_draw, false)) {}
++      m_previous_draw(std::exchange(submission_scope().previous_draw, false)) {
++    // The thread's own draws, which come after, see the count its own thread raised.
++    g_open_scopes.fetch_add(1, std::memory_order_relaxed);
++}
+ 
+ ScopedDrawSubmissionProfile::~ScopedDrawSubmissionProfile() {
+     submission_scope().profile = m_previous;
+     submission_scope().previous_draw = m_previous_draw;
++    g_open_scopes.fetch_sub(1, std::memory_order_relaxed);
+ }
+ }  // namespace openrac::vk
+ 
+@@ -526,7 +541,7 @@ private:
+ class DrawStages {
+ public:
+     DrawStages()
+-        : m_profile(submission_scope().profile),
++        : m_profile(lent_profile()),
+           m_previous_in_scope(
+               m_profile != nullptr && std::exchange(submission_scope().previous_draw, false)
+           ),
+diff --git a/port/polaris/backends/vulkan/pipelines/programs.cpp b/port/polaris/backends/vulkan/pipelines/programs.cpp
+index d5d122b1..4ecefb6a 100644
+--- a/port/polaris/backends/vulkan/pipelines/programs.cpp
++++ b/port/polaris/backends/vulkan/pipelines/programs.cpp
+@@ -971,12 +971,45 @@ void mark_uniforms(Program& p, std::size_t offset) {
+     }
+ }
+ 
++// Whether `bytes` bytes at `held` and `given` are the same, bit for bit. The sizes a number, a
++// vector and a matrix have are compared here: a frame asks this some 17,000 times, nearly always of
++// one of them, and a call of the C library's memcmp costs more than the comparison.
++bool same_bytes(const std::uint8_t* held, const void* given, std::size_t bytes) {
++    const auto differ = [held, given]<typename Word>(Word, std::size_t at) {
++        Word a, b;
++
++        std::memcpy(&a, held + at, sizeof a);
++        std::memcpy(&b, static_cast<const std::uint8_t*>(given) + at, sizeof b);
++
++        return static_cast<std::uint64_t>(a ^ b);
++    };
++    constexpr std::uint32_t k4{};
++    constexpr std::uint64_t k8{};
++
++    switch (bytes) {
++        case 4:
++            return differ(k4, 0) == 0;
++        case 8:
++            return differ(k8, 0) == 0;
++        case 12:
++            return (differ(k8, 0) | differ(k4, 8)) == 0;
++        case 16:
++            return (differ(k8, 0) | differ(k8, 8)) == 0;
++        case 64:
++            return (differ(k8, 0) | differ(k8, 8) | differ(k8, 16) | differ(k8, 24) | differ(k8, 32)
++                    | differ(k8, 40) | differ(k8, 48) | differ(k8, 56))
++                   == 0;
++        default:
++            return std::memcmp(held, given, bytes) == 0;
++    }
++}
++
+ // Skips identical default-block uploads without changing float bit patterns.
+ void write_uniform(Program& p, std::uint8_t* destination, const void* source, std::size_t bytes) {
+     ++g->submission.uniform_writes;
+ 
+     // Compare bytes, preserving signed zero and NaN payloads exactly.
+-    if (reuse_uniforms() && std::memcmp(destination, source, bytes) == 0) {
++    if (reuse_uniforms() && same_bytes(destination, source, bytes)) {
+         ++g->submission.uniform_writes_skipped;
+         return;
+     }
+@@ -1048,6 +1081,12 @@ void set_uniform(Program& p, int location, std::span<const std::byte> values) {
+         const auto value = values.subspan(from, std::min(element, values.size() - from));
+ 
+         write_uniform(p, at, value.data(), value.size());
++
++        // Most writes are of one element: only an array has a next place to find.
++        if (from + element >= values.size()) {
++            break;
++        }
++
+         at = uniform_at(&p, ++location, 1);
+     }
+ }
+diff --git a/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp b/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
+index 234d4f14..1c91244a 100644
+--- a/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
++++ b/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
+@@ -792,7 +792,6 @@ float finish_pipelines(double seconds, bool whole) {
+     const double waited = detail::seconds_since(prewarm.load->started);
+ 
+     prewarm.load.reset();
+-    prewarm.level_loaded = true;
+     lock.unlock();
+ 
+     // Said with the time it took, which the loading screen covered.
+diff --git a/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp b/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
+index b9fbe583..0516bb3d 100644
+--- a/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
++++ b/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
+@@ -976,16 +976,13 @@ VkPipeline library_for(
+ }
+ 
+ // Queues the whole pipeline of key `k` for a worker once, unless it is being made or queued
+-// already: before the level loads, or at any time when the linked one reads its modes from the
+-// uniforms (`live_modes`), which costs the GPU more.
+-void queue_whole_pipeline(
+-    const Program& p, const PipelineKey& k, VkShaderModule fragment, bool live_modes
+-) {
++// already.
++void queue_whole_pipeline(const Program& p, const PipelineKey& k, VkShaderModule fragment) {
+     PipelinePrewarm& w = g->prewarm;
+     const std::lock_guard lock(w.mutex);
+ 
+     // Once.
+-    if ((live_modes || !w.level_loaded) && !is_making(w, k, PrewarmPart::Whole)
++    if (!is_making(w, k, PrewarmPart::Whole)
+         && std::ranges::none_of(w.queue, [&k](const PrewarmJob& job) {
+                return job.part == PrewarmPart::Whole && same_key(job.key, k);
+            })) {
+@@ -1047,10 +1044,11 @@ VkPipeline link_pipeline(Program& p, const PipelineKey& k, VkShaderModule fragme
+     ++g->libraries.links;
+     ++g->submission.pipelines_linked;
+ 
+-    // Upgrade the linked pipeline while loading, and one of any modes always. Otherwise the linked
+-    // pipeline draws as fast during gameplay, and the manifest can warm the whole one next time.
++    // The linked one always gets a whole one in its place, in play as at a load. AMD's driver
++    // (RADV: Linux and the PS5) fetches a linked one's vertices in a separate prolog, which turns
++    // off its culling of triangles in the vertex stage, and writes its colour in a separate epilog.
+     if (prewarm_enabled()) {
+-        queue_whole_pipeline(p, k, fragment, live_modes);
++        queue_whole_pipeline(p, k, fragment);
+     }
+ 
+     return pipeline;
+diff --git a/port/polaris/backends/vulkan/presentation/vk_present.cpp b/port/polaris/backends/vulkan/presentation/vk_present.cpp
+index d57e9ca3..4fdebb92 100644
+--- a/port/polaris/backends/vulkan/presentation/vk_present.cpp
++++ b/port/polaris/backends/vulkan/presentation/vk_present.cpp
+@@ -654,6 +654,10 @@ void publish_counters() {
+         );
+     }
+ 
++    // Pipelines a draw linked from parts that no whole one has replaced yet: 0 in steady play.
++    stats::gauge(
++        "vk_pipelines_linked_standing", static_cast<double>(g->libraries.linked.size())
++    );
+     stats::gauge("shader_compile_s", now.shader_compile_s);
+     stats::gauge("pipeline_compile_s", g->pipeline_compile_s.load(std::memory_order_relaxed));
+     stats::gauge(
 diff --git a/port/polaris/backends/vulkan/vk.cpp b/port/polaris/backends/vulkan/vk.cpp
-index 37e09d4e..751900a6 100644
+index 37e09d4e..0f60468a 100644
 --- a/port/polaris/backends/vulkan/vk.cpp
 +++ b/port/polaris/backends/vulkan/vk.cpp
-@@ -978,4 +978,8 @@ bool split_pass_timing() {
+@@ -541,8 +541,7 @@ bool draw_short_indexed_instances(unsigned first, unsigned count, int instances,
+         return false;
+     }
+ 
+-    stats::count(stats::Counter::DrawCalls);
+-    stats::count(stats::Counter::Triangles, std::uint64_t(count / 3) * instances);
++    stats::count_draws(1, std::uint64_t(count / 3) * instances);
+     draw(
+         VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+         static_cast<int>(count),
+@@ -978,4 +977,8 @@ bool split_pass_timing() {
      return g != nullptr && g->split_pass_timing;
  }
  
@@ -2815,8 +3332,284 @@ index 2c258172..e7bb7784 100644
 +bool sampled_passes_split();
  
  }  // namespace openrac::vk
+diff --git a/port/polaris/backends/vulkan/vk_pipeline_keys.h b/port/polaris/backends/vulkan/vk_pipeline_keys.h
+index 699aec40..8f3b096c 100644
+--- a/port/polaris/backends/vulkan/vk_pipeline_keys.h
++++ b/port/polaris/backends/vulkan/vk_pipeline_keys.h
+@@ -204,7 +204,6 @@ struct PipelinePrewarm {
+     std::vector<PrewarmDone> ready;  // Made, not yet taken by the thread that draws.
+     std::uint64_t made = 0;  // Pipelines and parts the workers have made since the backend opened.
+ 
+-    // Optional upgrades discovered during gameplay are recorded for the next load.
+     // The level load that waits for the queue now (vk::finish_pipelines), none outside one.
+     struct Load {
+         Clock::time_point started;  // When it began to wait.
+@@ -212,7 +211,6 @@ struct PipelinePrewarm {
+     };
+ 
+     std::optional<Load> load;
+-    bool level_loaded = false;
+     bool enhanced = false;               // Whether programs drawn only with Enhanced are made too.
+     bool stop = false;                   // Set at close: the workers return.
+     bool started = false;                // The workers have been started.
+diff --git a/port/polaris/core/frame/world_colour.cpp b/port/polaris/core/frame/world_colour.cpp
+index f3ce80c2..58b5ff38 100644
+--- a/port/polaris/core/frame/world_colour.cpp
++++ b/port/polaris/core/frame/world_colour.cpp
+@@ -139,20 +139,16 @@ Result<void> Renderer::record_opaque_range(
+         return {};
+     }
+ 
+-    const bool shared = collecting_surface_chain();
+     const FrameInput& input = recording.input;
+     RenderState& state = recording.state;
+ 
+     return colour_pass(
+         "world opaque colour",
+         state.target,
+-        [this, begin, stop, &input, &state, shared, phase] {
+-            std::optional<stats::Scope> timing;
++        [this, begin, stop, &input, &state, phase] {
++            // Its own GPU time inside a shared chain too: a recording showed it as part of nothing.
++            const stats::Scope timing("world opaque colour", stats::kGpu);
+ 
+-            // Inside a shared chain the chain times the work; alone, the pass times itself.
+-            if (!shared) {
+-                timing.emplace("world opaque colour", stats::kGpu);
+-            }
+             draw_opaque_colour(begin, stop, input, state, phase);
+         },
+         ColourAttachments::ColourDepth,
+diff --git a/port/polaris/core/settings/render_opt.cpp b/port/polaris/core/settings/render_opt.cpp
+index 58eb7a10..7f2861fd 100644
+--- a/port/polaris/core/settings/render_opt.cpp
++++ b/port/polaris/core/settings/render_opt.cpp
+@@ -222,6 +222,11 @@ constexpr std::array<Entry, kOptCount> kEntries = {{
+     {Opt::BlendedEarlyLight, "blended-early-light",
+      "the static blended passes read the early lighting of the nearest cached opaque surface instead of probe GI",
+      true, Tolerance{0.25, 255}, EffectsDetail::Low},
++    // Not measured yet: the light may be off by the curve between a triangle's corners, which
++    // mesh.frag keeps small (kVertexLightSpread), on the baked part of blended texels alone.
++    {Opt::BlendedVertexLight, "blended-vertex-light",
++     "blended passes (static and mobys) read the baked light off the triangle's corners where they agree, not anew in each pixel",
++     true, Tolerance{0.25, 16}},
+     {Opt::ShadowFarQuarter, "shadow-far-quarter",
+      "with shadow-far-alternate, one far sun cascade a frame: 1 every other frame, 2 and 3 every fourth",
+      true, Tolerance{0.25, 255}, EffectsDetail::Low},
+diff --git a/port/polaris/core/settings/render_opt.h b/port/polaris/core/settings/render_opt.h
+index 2d004731..8f5a6398 100644
+--- a/port/polaris/core/settings/render_opt.h
++++ b/port/polaris/core/settings/render_opt.h
+@@ -116,6 +116,8 @@ enum class Opt : std::uint8_t {
+     EarlyLightingQuarter,
+     // blended-early-light: static blended passes reuse the opaque passes' early light (lossy, Low)
+     BlendedEarlyLight,
++    // blended-vertex-light: blended passes read the baked light off their vertices (lossy)
++    BlendedVertexLight,
+     // shadow-far-quarter: one far sun cascade a frame, 2 and 3 every fourth frame (lossy, Low)
+     ShadowFarQuarter,
+     // probe-selection-direct-depth: sample the depth-only prepass directly
+diff --git a/port/polaris/core/shader.cpp b/port/polaris/core/shader.cpp
+index 54415543..d6977b8b 100644
+--- a/port/polaris/core/shader.cpp
++++ b/port/polaris/core/shader.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "polaris/core/shader.h"
+ 
++#include <algorithm>
+ #include <cstring>
+ #include <format>
+ #include <span>
+@@ -109,7 +110,10 @@ Shader::~Shader() = default;
+ Shader::Shader(Shader&& other) noexcept
+     : m_program(std::exchange(other.m_program, 0)),
+       m_locations(std::move(other.m_locations)),
++      m_literals(std::move(other.m_literals)),
++      m_literal_count(std::exchange(other.m_literal_count, 0)),
+       m_lists(std::move(other.m_lists)) {
++    other.m_literals.clear();
+     other.m_lists.clear();
+ }
+ 
+@@ -118,8 +122,11 @@ Shader& Shader::operator=(Shader&& other) noexcept {
+     if (this != &other) {
+         m_program = std::exchange(other.m_program, 0);
+         m_locations = std::move(other.m_locations);
++        m_literals = std::move(other.m_literals);
++        m_literal_count = std::exchange(other.m_literal_count, 0);
+         m_lists = std::move(other.m_lists);
+         other.m_locations.clear();
++        other.m_literals.clear();
+         other.m_lists.clear();
+     }
+ 
+@@ -196,6 +203,43 @@ int Shader::uniform(const char* name) const {
+     return location;
+ }
+ 
++int Shader::add_literal(const char* name) const {
++    constexpr std::size_t kFirstSize = 64;
++
++    const auto put = [](std::vector<LiteralPlace>& table, const LiteralPlace& place) {
++        const std::size_t mask = table.size() - 1;
++        std::size_t at = literal_hash(place.name) & mask;
++
++        // The first free entry from the literal's own on.
++        while (table[at].name != nullptr) {
++            at = (at + 1) & mask;
++        }
++
++        table[at] = place;
++    };
++
++    // At most half full, so that a search meets a free entry soon.
++    if ((m_literal_count + 1) * 2 > m_literals.size()) {
++        std::vector<LiteralPlace> larger(std::max(kFirstSize, m_literals.size() * 2));
++
++        for (const LiteralPlace& place : m_literals) {
++            // A free entry has nothing to move.
++            if (place.name != nullptr) {
++                put(larger, place);
++            }
++        }
++
++        m_literals = std::move(larger);
++    }
++
++    const LiteralPlace place{name, gpu::backend().place_of(m_program, name)};
++
++    put(m_literals, place);
++    ++m_literal_count;
++
++    return place.location;
++}
++
+ std::span<const int> Shader::uniforms(std::span<const char* const> names) const {
+     // A list asked for before has its locations.
+     for (const LocationList& list : m_lists) {
+@@ -225,6 +269,8 @@ void Shader::release() {
+     }
+ 
+     m_locations.clear();
++    m_literals.clear();
++    m_literal_count = 0;
+     m_lists.clear();
+ }
+ 
+diff --git a/port/polaris/core/shader.h b/port/polaris/core/shader.h
+index fe9a9431..4b7ac52b 100644
+--- a/port/polaris/core/shader.h
++++ b/port/polaris/core/shader.h
+@@ -14,6 +14,7 @@
+ #include <span>
+ #include <string>
+ #include <string_view>
++#include <type_traits>
+ #include <unordered_map>
+ #include <vector>
+ 
+@@ -75,8 +76,23 @@ public:
+     // draws after this read; the program need not be in use. `at` is the constant's name in the
+     // shader or its place (uniform()); a program without it ignores the call. `values` is one
+     // number, two to four floats, or an array of floats, vectors or matrices.
+-    template <typename... Values>
+-    void set(const char* at, const Values&... values) const {
++    //
++    // A name written out in the call is found by its address alone (literal_place), one built at
++    // run time by its text as well (uniform()).
++    template <std::size_t Length, typename... Values>
++    void set(const char (&at)[Length], const Values&... values) const {
++        set(literal_place(at), values...);
++    }
++
++    // The same for an array that can be written again: not a literal.
++    template <std::size_t Length, typename... Values>
++    void set(char (&at)[Length], const Values&... values) const {
++        set(uniform(at), values...);
++    }
++
++    template <typename Name, typename... Values>
++        requires std::is_same_v<Name, const char*> || std::is_same_v<Name, char*>
++    void set(const Name& at, const Values&... values) const {
+         set(uniform(at), values...);
+     }
+ 
+@@ -116,6 +132,47 @@ public:
+     void release();
+ 
+ private:
++    // A string literal's location, by the literal's address: its text never changes, so there is
++    // nothing to compare. A frame sets thousands of constants by name.
++    struct LiteralPlace {
++        const char* name = nullptr;  // The literal; null for a free entry.
++        int location = -1;           // Its location; -1 for an absent declaration.
++    };
++
++    // Returns the location of the string literal `name`, as uniform() does.
++    int literal_place(const char* name) const {
++        const std::size_t mask = m_literals.size() - 1;
++
++        // Looks on from the literal's own entry until it or a free one is met. The table is never
++        // full (add_literal), so the search ends.
++        for (std::size_t at = literal_hash(name) & mask; !m_literals.empty();
++             at = (at + 1) & mask) {
++            // Found.
++            if (m_literals[at].name == name) {
++                return m_literals[at].location;
++            }
++
++            // Not asked for before.
++            if (m_literals[at].name == nullptr) {
++                break;
++            }
++        }
++
++        return add_literal(name);
++    }
++
++    // Returns where the search for the literal `name` starts, before the table's mask.
++    static std::size_t literal_hash(const char* name) {
++        const std::uint64_t mixed =
++            static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(name))
++            * 0x9E3779B97F4A7C15u;
++
++        return static_cast<std::size_t>(mixed >> 32);
++    }
++
++    // Looks the literal `name` up by its text, keeps its location in m_literals and returns it.
++    int add_literal(const char* name) const;
++
+     // Sets the constant or the sampler at `at` to `values`.
+     void write(int at, std::span<const std::byte> values) const;
+ 
+@@ -147,6 +204,10 @@ private:
+ 
+     // The locations uniform() has looked up, by the name's address.
+     mutable std::unordered_map<const char*, Location, AddressHash> m_locations;
++    // The literals literal_place() has looked up: open addressing, a power of two of entries (or
++    // none), at most half of them used.
++    mutable std::vector<LiteralPlace> m_literals;
++    mutable std::size_t m_literal_count = 0;
+     // The lists uniforms() has looked up; a program is asked for a few.
+     mutable std::vector<LocationList> m_lists;
+ };
+diff --git a/port/polaris/enhanced/fsr3/README.md b/port/polaris/enhanced/fsr3/README.md
+index 145ac8f8..1e53c578 100644
+--- a/port/polaris/enhanced/fsr3/README.md
++++ b/port/polaris/enhanced/fsr3/README.md
+@@ -22,6 +22,9 @@ not needed at runtime.
+ `prepare_sdk.py` embeds the shader dependency closure and corrects Vulkan integration details:
+ the core memory-requirements entry point and Float16 feature query, unified-memory allocation requiring all requested flags,
+ the FP16 luma-history image declaration, and the unused frame-generation swapchain callback.
++It also writes some of the shaders' arithmetic with fewer operations: the exposure is the constant
++one that `sdk_context.cpp` always gives, and the Lanczos and box weights are factored. The results
++are the same but for the last bits of FP32 values.
+ AMD licence notices remain in generated sources.
+ The generated upscaler header also sizes context storage for the platform's wide characters;
+ the SDK and its callers use this same header. `sdk_compat.h` supplies missing standard includes
 diff --git a/port/polaris/enhanced/fsr3/prepare_sdk.py b/port/polaris/enhanced/fsr3/prepare_sdk.py
-index 9c40f0e4..3b64e572 100644
+index 9c40f0e4..9d76752a 100644
 --- a/port/polaris/enhanced/fsr3/prepare_sdk.py
 +++ b/port/polaris/enhanced/fsr3/prepare_sdk.py
 @@ -61,6 +61,29 @@ def core_float16_support(backend):
@@ -2849,7 +3642,105 @@ index 9c40f0e4..3b64e572 100644
  def history_filter(text):
      """Keep the half samples, but normalize each four-tap sum at full precision.
      Rounding the weights and their sum to half biases the next frame's history.
-@@ -162,6 +185,7 @@ uint32_t findMemoryTypeIndex(VkPhysicalDevice device, VkMemoryRequirements requi
+@@ -77,6 +100,84 @@ def history_filter(text):
+     return text
+ 
+ 
++def replace_once(text, old, new, what):
++    """Replace one exact piece of the pinned SDK, which must hold it once."""
++    if text.count(old) != 1:
++        raise ValueError(f'the pinned SDK {what} is not the expected one')
++    return text.replace(old, new)
++
++
++def unit_exposure(text):
++    """Make the exposure the constant the integration always gives.
++
++    sdk_context.cpp passes no exposure image, no automatic exposure and a pre-exposure of one. The
++    SDK then binds its default 1x1 image, whose zero every pixel of every pass fetched, compared
++    and turned into one, to multiply and divide its colours by it.
++    """
++    start = text.find('FfxFloat32 Exposure()')
++    end = text.find('}\n#endif', start)
++    if start < 0 or 'r_input_exposure' not in text[start:end]:
++        raise ValueError('the pinned SDK exposure is not the expected one')
++    text = text[:start] + 'FfxFloat32 Exposure()\n{\n    return 1.0;\n' + text[end:]
++    return replace_once(text, 'return cbFSR3Upscaler.fDeltaPreExposure;', 'return 1.0;',
++                        'pre-exposure')
++
++
++def factored_filter(text):
++    """Write the Lanczos sums and polynomial with fewer operations, the same algebra.
++
++    The four weights are divided by their sum once, not each filtered row's four channels. The
++    polynomial (25/16 (2/5 x - 1)^2 - 9/16) (x/4 - 1)^2 is (x/4 - 1)^3 (x - 1), as the SDK's own
++    Xbox path has it. Only the last bits of the FP32 results differ.
++    """
++    total = 'fWeight0 + fWeight1 + fWeight2 + fWeight3'
++    old = ('return (fWeight0 * fColor0 + fWeight1 * fColor1 + fWeight2 * fColor2'
++           f' + fWeight3 * fColor3) / ({total});')
++    if text.count(old) != 3:
++        raise ValueError('the pinned SDK history filters are not the expected ones')
++    text = text.replace(old, (
++        f'const FfxFloat32 fNormalize = 1.0f / ({total});\n    return '
++        + '\n         + '.join(f'(fWeight{i} * fNormalize) * fColor{i}' for i in range(4)) + ';'))
++    text = replace_once(text, '    FfxFloat32 a = (2.0f / 5.0f) * x2 - 1;\n', '',
++                        'Lanczos polynomial')
++    return replace_once(
++        text, 'return ((25.0f / 16.0f) * a * a - (25.0f / 16.0f - 1)) * (b * b);',
++        'return (b * b) * (b * x2 - b);', 'Lanczos polynomial')
++
++
++def factored_upsample(text):
++    """Work out the nine input samples' distances and box weights from three columns and rows.
++
++    exp(k (x^2 + y^2)) is exp(k x^2) exp(k y^2): six exponentials instead of nine. Only the last
++    bits of the FP32 weights differ.
++    """
++    what = 'upsampling loop'
++    text = replace_once(text, '#else\n\n    iSampleIndex = 0;\n', '''#else
++
++    iSampleIndex = 0;
++
++    // OpenRAC: the squared offsets and box weights of the three columns and rows.
++    const FfxFloat32   fRectificationCurveBias = -2.3f;
++    const FfxFloat32x3 fColOffset =
++        fBaseSampleOffset.x + (bFlipCol ? FfxFloat32x3(1, 0, -1) : FfxFloat32x3(-1, 0, 1));
++    const FfxFloat32x3 fRowOffset =
++        fBaseSampleOffset.y + (bFlipRow ? FfxFloat32x3(1, 0, -1) : FfxFloat32x3(-1, 0, 1));
++    const FfxFloat32x3 fColSq       = fColOffset * fColOffset;
++    const FfxFloat32x3 fRowSq       = fRowOffset * fRowOffset;
++    const FfxFloat32x3 fColBox      = exp(fRectificationCurveBias * fColSq);
++    const FfxFloat32x3 fRowBox      = exp(fRectificationCurveBias * fRowSq);
++    const FfxFloat32   fKernelBiasSq = fKernelBias * fKernelBias;
++''', what)
++    text = replace_once(
++        text, 'FfxFloat32(GetUpsampleLanczosWeight(fSrcSampleOffset, fKernelBias))',
++        'Lanczos2ApproxSq((fColSq[col] + fRowSq[row]) * fKernelBiasSq)', what)
++    text = replace_once(text, '''                const FfxFloat32 fRectificationCurveBias = -2.3f;
++                const FfxFloat32 fSrcSampleOffsetSq = dot(fSrcSampleOffset, fSrcSampleOffset);
++''', '', what)
++    return replace_once(text, 'exp(fRectificationCurveBias * fSrcSampleOffsetSq) * fOnScreenFactor',
++                        'fColBox[col] * fRowBox[row] * fOnScreenFactor', what)
++
++
+ def prepare(source, output):
+     """Embed original GLSL and allow SDK device-local allocations on unified-memory GPUs."""
+     output.mkdir(parents=True, exist_ok=True)
+@@ -103,8 +204,11 @@ def prepare(source, output):
+             text = text.replace(
+                 'FSR3UPSCALER_BIND_UAV_LUMA_HISTORY, rgba8)',
+                 'FSR3UPSCALER_BIND_UAV_LUMA_HISTORY, rgba16f)')
++            text = unit_exposure(text)
+         if path.name == 'ffx_fsr3upscaler_sample.h':
+-            text = history_filter(text)
++            text = factored_filter(history_filter(text))
++        if path.name == 'ffx_fsr3upscaler_upsample.h':
++            text = factored_upsample(text)
+         entries.append((path.relative_to(gpu).as_posix(), text))
+     for path in sorted(shaders.glob('*.glsl')):
+         entries.append((path.name, path.read_text(encoding='utf-8-sig')))
+@@ -162,6 +266,7 @@ uint32_t findMemoryTypeIndex(VkPhysicalDevice device, VkMemoryRequirements requi
      backend = backend[:start] + replacement + backend[end:]
      backend = align_scratch(backend)
      backend = core_float16_support(backend)
@@ -2871,6 +3762,87 @@ index f2f6253a..a60f2d3d 100644
          FfxFsr3UpscalerContextDescription description{};
  
          description.flags = FFX_FSR3UPSCALER_ENABLE_DEPTH_INVERTED;
+diff --git a/port/polaris/enhanced/fsr3/shader_recipes.h b/port/polaris/enhanced/fsr3/shader_recipes.h
+index 9c38741a..148dd0c1 100644
+--- a/port/polaris/enhanced/fsr3/shader_recipes.h
++++ b/port/polaris/enhanced/fsr3/shader_recipes.h
+@@ -44,7 +44,7 @@ inline bool half_history_pass(unsigned pass) {
+            || pass == FFX_FSR3UPSCALER_PASS_ACCUMULATE_SHARPEN;
+ }
+ 
+-// Maps the upscaler's supported passes to unmodified AMD sources.
++// Maps the upscaler's supported passes to the AMD sources prepare_sdk.py embeds.
+ inline constexpr std::array<const char*, FFX_FSR3UPSCALER_PASS_TCR_AUTOGENERATE> kPassSources{
+     "prepare_inputs",
+     "luma_pyramid",
+diff --git a/port/polaris/enhanced/fsr3/test_prepare_sdk.py b/port/polaris/enhanced/fsr3/test_prepare_sdk.py
+index ca0fc425..1e1cbefa 100644
+--- a/port/polaris/enhanced/fsr3/test_prepare_sdk.py
++++ b/port/polaris/enhanced/fsr3/test_prepare_sdk.py
+@@ -114,6 +114,21 @@ class PrepareSdkTest(unittest.TestCase):
+         with self.assertRaisesRegex(ValueError, 'unexpected half history filter'):
+             prepare_sdk.history_filter(source.replace("Lanczos2Approx", "changed"))
+ 
++    def test_exposure_is_the_constant_the_integration_gives(self):
++        source = ('return cbFSR3Upscaler.fDeltaPreExposure;\n'
++                  'FfxFloat32 Exposure()\n{\n\tFfxFloat32 exposure = r_input_exposure.x;\n'
++                  '\treturn exposure;\n}\n#endif\n')
++        result = prepare_sdk.unit_exposure(source)
++        self.assertEqual(result, 'return 1.0;\nFfxFloat32 Exposure()\n{\n    return 1.0;\n}\n#endif\n')
++        with self.assertRaisesRegex(ValueError, 'exposure'):
++            prepare_sdk.unit_exposure(result)
++
++    def test_changed_filters_are_rejected(self):
++        with self.assertRaisesRegex(ValueError, 'history filters'):
++            prepare_sdk.factored_filter('changed')
++        with self.assertRaisesRegex(ValueError, 'upsampling loop'):
++            prepare_sdk.factored_upsample('changed')
++
+     def test_raw_string_collision_is_rejected(self):
+         (self.gpu / "fixture.h").write_text(')fsrsdk"', encoding="utf-8")
+         with self.assertRaisesRegex(ValueError, "delimiter"):
+diff --git a/port/polaris/enhanced/lighting/probes.glsl b/port/polaris/enhanced/lighting/probes.glsl
+index c889f7e1..e6110e1a 100644
+--- a/port/polaris/enhanced/lighting/probes.glsl
++++ b/port/polaris/enhanced/lighting/probes.glsl
+@@ -8,6 +8,8 @@ uniform sampler2D probe_depth_ranges;
+ // Zero reads moments, one local ASTC, two linear RG8 and three curved RG16 UNORM.
+ // The switches every Vulkan pipeline fixes as constants (pipeline variants).
+ // openrac_mode: probe_has_bricks probe_mode probe_receiver
++// OPENRAC_PROBE_VERTEX_STAGE: a vertex stage that only gathers probes (mesh.vert), which declares the
++// modes itself and leaves the shadows and the lights to the fragments.
+ // openrac_mode: probe_backlight sun_shadow_separate_maps shadow_atlas_enabled sun_shadow_enabled
+ // openrac_mode: hero_shadow_enabled sun_shadow_fast
+ uniform sampler2D probe_metadata;
+@@ -35,6 +37,7 @@ uniform int probe_brick_debug;
+ uniform uint probe_bucket_reciprocal;
+ uniform uint probe_slot_reciprocal;
+ 
++#ifndef OPENRAC_PROBE_VERTEX_STAGE
+ uniform int probe_mode;      // 0 original, 1 combined, 2 indirect, 3 direct, 4 coverage
+ uniform int probe_receiver;  // 0 unchanged, 1 terrain, 2 moby
+ uniform int probe_effect;    // additive effects stay unlit
+@@ -78,6 +81,7 @@ uniform vec4 probe_point_colour[8];
+ #define LOCAL_CONE(i,d) 1.
+ #define LOCAL_ATTENUATION(d,r) (1.0-(d)/(r))
+ #endif
++#endif
+ 
+ vec2 probe_oct(vec3 n) {
+     n /= abs(n.x) + abs(n.y) + abs(n.z);
+@@ -624,6 +628,7 @@ vec3 probe_surface_bias(vec3 normal, vec3 toward_camera) {
+     return probe_normal_bias * normal + probe_view_bias * probe_unit(toward_camera);
+ }
+ 
++#ifndef OPENRAC_PROBE_VERTEX_STAGE
+ // Interpolate comparison results, never raw depths: a nearest-depth PCF
+ // kernel otherwise jumps a whole texel when the receiver moves slightly.
+ float shadow_bilinear_rect(sampler2D map, ivec4 rect, vec3 position, float bias, vec2 slope) {
+@@ -1094,3 +1099,4 @@ vec3 probe_display_unclamped(vec3 c) {
+ vec3 probe_display(vec3 c) {
+     return clamp(probe_display_unclamped(c), 0.0, 1.0);
+ }
++#endif
 diff --git a/port/polaris/enhanced/lighting/spatial_link_tiles.cpp b/port/polaris/enhanced/lighting/spatial_link_tiles.cpp
 index c057bbd7..70286391 100644
 --- a/port/polaris/enhanced/lighting/spatial_link_tiles.cpp
@@ -2946,6 +3918,115 @@ index 7b10ecfe..7561e906 100644
          const auto found =
              std::lower_bound(first, last, material, [](const BindingSlot& slot, int sought) {
                  return slot.material < sought;
+diff --git a/port/polaris/enhanced/renderer/scene_shader_recipes.cpp b/port/polaris/enhanced/renderer/scene_shader_recipes.cpp
+index bbe5b431..55ec2f1c 100644
+--- a/port/polaris/enhanced/renderer/scene_shader_recipes.cpp
++++ b/port/polaris/enhanced/renderer/scene_shader_recipes.cpp
+@@ -42,6 +42,11 @@ scene::SceneShaderInputs mesh_inputs(
+             lighting::shader_sources::early_fragment(scene::shaders::mesh_frag, options);
+     }
+ 
++    // The blended passes gather their baked light on the vertices.
++    if (lighting) {
++        input.vertex_light = lighting::shader_sources::probe_vertex_source(options);
++    }
++
+     // Vulkan's enhanced programs also have a form for the game's own light alone.
+     if (input.bake_probe_modes) {
+         auto lean = options;
+diff --git a/port/polaris/enhanced/renderer/shaders/gtao_evaluate.comp b/port/polaris/enhanced/renderer/shaders/gtao_evaluate.comp
+index 2087f0d7..26c385d0 100644
+--- a/port/polaris/enhanced/renderer/shaders/gtao_evaluate.comp
++++ b/port/polaris/enhanced/renderer/shaders/gtao_evaluate.comp
+@@ -69,6 +69,23 @@ float horizon_depth(inout ivec2 tap, float distance_pixels) {
+ #endif
+ }
+ 
++// Every tap turns a pixel and its depth into a view position. The projection's divisions are the
++// same for all of a cell's taps, so they are made once, not a hundred times.
++vec2 ray_scale, ray_offset;
++
++void prepare_rays() {
++    vec2 focal = 1.0 / vec2(projection[0][0], projection[1][1]);
++    vec2 inverse_extent = 1.0 / vec2(textureSize(tex_T0, 0));
++    ray_scale = 2.0 * inverse_extent * focal;
++    ray_offset = (inverse_extent - 1.0 + vec2(projection[2][0], projection[2][1])) * focal;
++}
++
++// position_at() of gtao_common.glsl, with prepare_rays()'s constants.
++vec3 tap_position(ivec2 pixel, float depth) {
++    float distance = projection[3][2] / (depth * 2.0 - 1.0 + projection[2][2]);
++    return vec3(vec2(pixel) * ray_scale + ray_offset, -1.0) * distance;
++}
++
+ vec4 evaluate(ivec2 cell) {
+     int selected;
+     ivec2 pixel = source_pixel(cell, selected);
+@@ -76,7 +93,9 @@ vec4 evaluate(ivec2 cell) {
+     if (depth <= 0.0) {
+         return vec4(1, 0, 0.5, 0.5);
+     }
+-    vec3 centre = position_at(pixel, depth);
++    prepare_rays();
++    ivec2 extent = textureSize(tex_T0, 0);
++    vec3 centre = tap_position(pixel, depth);
+     vec3 normal = smooth_normal_at(pixel, -centre);
+ #if defined(OPENRAC_SURFACE_NORMALS) && OPENRAC_SURFACE_NORMALS == 0
+     normal = face_normal_at(pixel, centre, depth);
+@@ -99,7 +118,7 @@ vec4 evaluate(ivec2 cell) {
+         // the viewport dimensions rotates the integration plane at non-square
+         // aspect ratios away from the ray actually sampled in the depth image.
+         vec3 tangent = vec3(
+-            direction / (vec2(textureSize(tex_T0, 0)) * vec2(projection[0][0], projection[1][1])), 0
++            direction * ray_scale * 0.5, 0
+         );
+         tangent = normalize(tangent - view * dot(tangent, view));
+         vec2 projected = vec2(dot(normal, view), dot(normal, tangent));
+@@ -123,14 +142,14 @@ vec4 evaluate(ivec2 cell) {
+                     ivec2(round(vec2(pixel) + direction * distancePixels * (side == 0 ? -1.0 : 1.0))
+                     );
+                 if (any(lessThan(tap, ivec2(0)))
+-                    || any(greaterThanEqual(tap, textureSize(tex_T0, 0)))) {
++                    || any(greaterThanEqual(tap, extent))) {
+                     continue;
+                 }
+                 float d = horizon_depth(tap, distancePixels);
+                 if (d <= 0.0) {
+                     continue;
+                 }
+-                vec3 delta = position_at(tap, d) - centre;
++                vec3 delta = tap_position(tap, d) - centre;
+                 if (dot(normal, delta) <= radius * 0.002) {
+                     continue;
+                 }
+@@ -151,7 +170,7 @@ vec4 evaluate(ivec2 cell) {
+                             continue;
+                         }
+                         vec3 candidateDelta =
+-                            position_at(candidate, max(candidateDepth, 1e-8)) - centre;
++                            tap_position(candidate, max(candidateDepth, 1e-8)) - centre;
+                         if (dot(normal, candidateDelta) > radius * 0.002) {
+                             upperDistance = middle;
+                             delta = candidateDelta;
+@@ -161,14 +180,16 @@ vec4 evaluate(ivec2 cell) {
+                     }
+                 }
+                 foundSurface[side] = true;
+-                float distanceWorld = length(delta);
++                float squaredDistance = dot(delta, delta);
++                float inverseDistance = inversesqrt(max(squaredDistance, 1e-20));
++                float distanceWorld = squaredDistance * inverseDistance;
+                 if (distanceWorld < 1e-5 || distanceWorld >= radius) {
+                     continue;
+                 }
+                 float weight = 1.0 - smoothstep(radius * 0.65, radius, distanceWorld);
+                 horizon[side] =
+                     max(horizon[side],
+-                        mix(openHorizon[side], mp_float(dot(mp_vec3(view),mp_vec3(delta / distanceWorld))), mp_float(weight)));
++                        mix(openHorizon[side], mp_float(dot(mp_vec3(view),mp_vec3(delta * inverseDistance))), mp_float(weight)));
+             }
+             previousDistance = distancePixels;
+         }
 diff --git a/port/polaris/enhanced/renderer/shaders/water.glsl b/port/polaris/enhanced/renderer/shaders/water.glsl
 index c969d11d..3c6cf1d7 100644
 --- a/port/polaris/enhanced/renderer/shaders/water.glsl
@@ -3083,7 +4164,7 @@ index 90d90de2..147bbacd 100644
 +    return vec4(right.x-left.x,top.x-bottom.x,right.w-left.w,top.w-bottom.w)/(2.*dx);
 +}
 diff --git a/port/polaris/enhanced/renderer/texture_upscale.cpp b/port/polaris/enhanced/renderer/texture_upscale.cpp
-index 76e6fe3f..6dd803dd 100644
+index 76e6fe3f..62774a0c 100644
 --- a/port/polaris/enhanced/renderer/texture_upscale.cpp
 +++ b/port/polaris/enhanced/renderer/texture_upscale.cpp
 @@ -9,6 +9,7 @@
@@ -3094,31 +4175,93 @@ index 76e6fe3f..6dd803dd 100644
  #include "enhanced_texture_shaders.h"
  #include "polaris/assets/textures/texture_pool.h"
  #include "polaris/backends/vulkan/graph/graph_execution.h"
-@@ -125,6 +126,13 @@ bool TextureUpscaler::reserve(std::size_t bytes, std::uint64_t frame) {
-         return false;
+@@ -119,6 +120,48 @@ void TextureUpscaler::release(Entry& entry) {
      }
+ }
  
-+    // The cache was already found full of textures in use this frame, for one no larger: nothing
-+    // comes free before the next frame, and looking through every entry again, for each such texture
-+    // of each draw, was the costliest single thing the render thread did.
-+    if (m_full_frame == frame && m_full_cache_bytes == m_cache_bytes && bytes >= m_full_bytes) {
-+        return false;
++bool TextureUpscaler::cached(const Entry& entry) {
++    return std::ranges::any_of(entry.textures, [](const auto& texture) {
++        return texture.id() != 0;
++    });
++}
++
++TextureUpscaler::Entry* TextureUpscaler::least_recent() {
++    // The sources seen before, then once more all of them.
++    for (int look = 0; look < 2; ++look) {
++        // An entry only ever gets more recent: the first one not used, nor dropped, since it was
++        // seen is older than the ones seen after it, and than those cached since.
++        for (; m_seen_done < m_seen.size(); ++m_seen_done) {
++            const Seen& seen = m_seen[m_seen_done];
++            const auto found = m_cache.find(seen.source);
++
++            if (found != m_cache.end() && found->second.last_used == seen.last_used
++                && cached(found->second)) {
++                return &found->second;
++            }
++        }
++
++        // None was left the second time either: nothing is cached.
++        if (look == 1) {
++            break;
++        }
++
++        m_seen.clear();
++        m_seen_done = 0;
++
++        for (const auto& [source, entry] : m_cache) {
++            // A source known without a texture has nothing to drop.
++            if (cached(entry)) {
++                m_seen.push_back({entry.last_used, source});
++            }
++        }
++
++        std::ranges::stable_sort(m_seen, {}, &Seen::last_used);
 +    }
 +
++    return nullptr;
++}
++
+ bool TextureUpscaler::reserve(std::size_t bytes, std::uint64_t frame) {
+     // A texture larger than the whole cache is never cached.
+     if (bytes > kCacheBudget) {
+@@ -127,23 +170,22 @@ bool TextureUpscaler::reserve(std::size_t bytes, std::uint64_t frame) {
+ 
      // Keep recently used colours to avoid rebuilding an oversized working set each frame.
      while (m_cache_bytes + bytes > kCacheBudget) {
-         Entry* oldest = nullptr;
-@@ -144,6 +152,9 @@ bool TextureUpscaler::reserve(std::size_t bytes, std::uint64_t frame) {
+-        Entry* oldest = nullptr;
+-
+-        // Find the oldest entry not used for the pool's keep time.
+-        for (auto& [source, entry] : m_cache) {
+-            const bool cached = std::ranges::any_of(entry.textures, [](const auto& texture) {
+-                return texture.id() != 0;
+-            });
+-
+-            // Only entries kept past the keep time can be dropped.
+-            if (cached && frame - entry.last_used >= renderer::TexturePool::kKeepFrames
+-                && (!oldest || entry.last_used < oldest->last_used)) {
+-                oldest = &entry;
+-            }
++        // Known to be full of textures too recent to drop. Looking through every entry, once a
++        // frame while the cache is full, was the costliest single thing the render thread did.
++        if (frame < m_full_until) {
++            return false;
+         }
  
++        Entry* const oldest = least_recent();
++
          // Nothing can be dropped, so there is no room.
-         if (!oldest) {
-+            m_full_frame = frame;
-+            m_full_cache_bytes = m_cache_bytes;
-+            m_full_bytes = bytes;
+-        if (!oldest) {
++        if (oldest == nullptr) {
++            return false;
++        }
++
++        // The oldest is still kept: nothing comes free before its time is over.
++        if (frame - oldest->last_used < renderer::TexturePool::kKeepFrames) {
++            m_full_until = oldest->last_used + renderer::TexturePool::kKeepFrames;
              return false;
          }
  
-@@ -161,6 +172,16 @@ unsigned TextureUpscaler::prepare(
+@@ -161,6 +203,16 @@ unsigned TextureUpscaler::prepare(
          return 0;
      }
  
@@ -3135,7 +4278,7 @@ index 76e6fe3f..6dd803dd 100644
      auto& entry = m_cache[source];
  
      entry.last_used = frame;
-@@ -175,6 +196,7 @@ unsigned TextureUpscaler::prepare(
+@@ -175,6 +227,7 @@ unsigned TextureUpscaler::prepare(
  
      // The result must fit the cache.
      if (!reserve(bytes, frame)) {
@@ -3143,18 +4286,79 @@ index 76e6fe3f..6dd803dd 100644
          return 0;
      }
  
+@@ -274,6 +327,9 @@ void TextureUpscaler::clear_cache() {
+     }
+ 
+     m_cache.clear();
++    m_seen.clear();
++    m_seen_done = 0;
++    m_full_until = 0;
+ }
+ 
+ void TextureUpscaler::release() {
 diff --git a/port/polaris/enhanced/renderer/texture_upscale.h b/port/polaris/enhanced/renderer/texture_upscale.h
-index c37bf802..1f1634ed 100644
+index c37bf802..f93ae060 100644
 --- a/port/polaris/enhanced/renderer/texture_upscale.h
 +++ b/port/polaris/enhanced/renderer/texture_upscale.h
-@@ -71,5 +71,11 @@ private:
+@@ -9,6 +9,7 @@
+ #include <cstdint>
+ #include <string>
+ #include <unordered_map>
++#include <vector>
+ 
+ #include "polaris/assets/textures/texture_filter.h"
+ #include "polaris/assets/textures/texture_pool.h"
+@@ -36,8 +37,14 @@ public:
+     // Returns the number of textures built.
+     std::uint64_t cache_builds() const { return m_cache_builds; }
+ 
+-    // Most bytes the cache may hold.
++    // Most bytes the cache may hold. A PlayStation 5 has gigabytes free, and 64 MB did not hold what
++    // one view of rac1's Aridia draws: some 40 of a frame's look-ups found no room and drew the
++    // plain texture, so which surfaces were sharp depended on which came first, and changed.
++#if defined(OPENRAC_PS5)
++    static constexpr std::size_t kCacheBudget = std::size_t{256} * 1024 * 1024;
++#else
+     static constexpr std::size_t kCacheBudget = std::size_t{64} * 1024 * 1024;
++#endif
+ 
+ private:
+     // One cached texture: a copy per wrap mode.
+@@ -48,6 +55,15 @@ private:
+         std::uint64_t last_used = 0;  // Frame it was last used.
+     };
+ 
++    // A cached source and the frame it was last used in, when least_recent looked at it.
++    struct Seen {
++        std::uint64_t last_used = 0;
++        unsigned source = 0;
++    };
++
++    // Whether `entry` holds a texture of any wrap mode.
++    static bool cached(const Entry& entry);
++
+     // Builds the upscaled copy of `source`. Empty with `error` set when it cannot.
+     renderer::gpu::Texture create(
+         unsigned source, int width, int height, unsigned wrap, std::string& error
+@@ -57,6 +73,8 @@ private:
+     bool build_shader(unsigned wrap, std::string& error);
+     // Frees old entries until `bytes` fit. False when they never can.
+     bool reserve(std::size_t bytes, std::uint64_t frame);
++    // Returns the cached entry not used for the longest time; null when none is cached.
++    Entry* least_recent();
+     // Frees `entry`'s textures.
+     void release(Entry& entry);
+ 
+@@ -71,5 +89,13 @@ private:
      std::unordered_map<unsigned, Entry> m_cache;
      std::size_t m_cache_bytes = 0;     // Bytes the cache holds.
      std::uint64_t m_cache_builds = 0;  // Textures built.
-+    // The last reserve() that found no room: its frame, the bytes the cache held, the bytes asked.
-+    std::uint64_t m_full_frame = ~std::uint64_t{0};
-+    std::size_t m_full_cache_bytes = 0;
-+    std::size_t m_full_bytes = 0;
++    // The cached sources as least_recent last looked at them all, the longest unused first, and how
++    // many of them it is done with.
++    std::vector<Seen> m_seen;
++    std::size_t m_seen_done = 0;
++    // No cached entry can be old enough to drop before this frame.
++    std::uint64_t m_full_until = 0;
 +    std::uint64_t m_told_frame = ~std::uint64_t{0};  // The last frame its gauges were set in.
 +    std::uint64_t m_turned_away = 0;                 // Textures that found no room since.
  };
@@ -3289,6 +4493,62 @@ index 44d5b90c..94a51886 100644
      // 64-character SHA-256 digest.
      const auto& game = data["game"].string();
  
+diff --git a/port/polaris/enhanced/viewer/scene_lighting.cpp b/port/polaris/enhanced/viewer/scene_lighting.cpp
+index 8dd9aa2c..37f80325 100644
+--- a/port/polaris/enhanced/viewer/scene_lighting.cpp
++++ b/port/polaris/enhanced/viewer/scene_lighting.cpp
+@@ -85,6 +85,10 @@ std::optional<shader_sources::Options> game_light_options() {
+ 
+ }  // namespace
+ 
++std::string SceneLighting::vertex_light_source() const {
++    return shader_sources::probe_vertex_source(shader_sources::runtime_options());
++}
++
+ std::string SceneLighting::game_light_vertex(std::string source) const {
+     const auto options = game_light_options();
+ 
+diff --git a/port/polaris/enhanced/viewer/scene_lighting.h b/port/polaris/enhanced/viewer/scene_lighting.h
+index daace024..d6f14d46 100644
+--- a/port/polaris/enhanced/viewer/scene_lighting.h
++++ b/port/polaris/enhanced/viewer/scene_lighting.h
+@@ -55,6 +55,7 @@ public:
+ 
+     std::string mesh_fragment(std::string source) const override;
+     std::string mesh_vertex(std::string source) const override;
++    std::string vertex_light_source() const override;
+     std::string game_light_vertex(std::string source) const override;
+     std::string game_light_fragment(std::string source) const override;
+     bool game_light_only() const override;
+diff --git a/port/polaris/enhanced/viewer/shader_sources.cpp b/port/polaris/enhanced/viewer/shader_sources.cpp
+index 9903cd95..7bb07604 100644
+--- a/port/polaris/enhanced/viewer/shader_sources.cpp
++++ b/port/polaris/enhanced/viewer/shader_sources.cpp
+@@ -177,6 +177,11 @@ std::string mesh_vertex(std::string source, const Options& options) {
+     return options.game_light ? source : water_vertex(std::move(source), options);
+ }
+ 
++std::string probe_vertex_source(const Options& options) {
++    // Only enhanced rendering has probes to gather.
++    return options.enhanced ? std::string(shaders::probes_glsl) : std::string{};
++}
++
+ std::string mesh_fragment(std::string source, const Options& options) {
+     source = hero_fragment(probe_mesh_fragment(std::move(source), options), options);
+ 
+diff --git a/port/polaris/enhanced/viewer/shader_sources.h b/port/polaris/enhanced/viewer/shader_sources.h
+index 84ca0a9c..07dcfe5d 100644
+--- a/port/polaris/enhanced/viewer/shader_sources.h
++++ b/port/polaris/enhanced/viewer/shader_sources.h
+@@ -30,6 +30,8 @@ std::string probe_early_fragment(std::string source, const Options& options);
+ std::string atmosphere_fragment(std::string source, const Options& options);
+ std::string water_vertex(std::string source, const Options& options);
+ std::string mesh_vertex(std::string source, const Options& options);
++// Returns the probe sampling a mesh vertex stage takes in to gather the baked light on its vertices.
++std::string probe_vertex_source(const Options& options);
+ std::string mesh_fragment(std::string source, const Options& options);
+ std::string motion_fragment(std::string source, const Options& options);
+ std::string early_fragment(std::string source, const Options& options);
 diff --git a/port/polaris/features/scene/level_group_draw.cpp b/port/polaris/features/scene/level_group_draw.cpp
 index fa2ff71d..3444fc3f 100644
 --- a/port/polaris/features/scene/level_group_draw.cpp
@@ -3308,7 +4568,7 @@ index fa2ff71d..3444fc3f 100644
  
      // Count the groups let through when profiling.
 diff --git a/port/polaris/features/scene/level_layer_draw.cpp b/port/polaris/features/scene/level_layer_draw.cpp
-index 9ead80bc..ffa67f21 100644
+index 9ead80bc..2f161f31 100644
 --- a/port/polaris/features/scene/level_layer_draw.cpp
 +++ b/port/polaris/features/scene/level_layer_draw.cpp
 @@ -4,6 +4,7 @@
@@ -3375,6 +4635,18 @@ index 9ead80bc..ffa67f21 100644
      flags.static_translucent = !state.depth_prepass && !mobys && pass == 2
                                 && m_static_translucent.id() && !specialisation_off;
      flags.early_blended =
+@@ -681,6 +706,11 @@ void LevelScene::set_step_state(const VisibleLayer& drawn, VisibleStep& step) co
+         step.how.depth_write = mobys && step.moby_step.depth_write;
+     }
+ 
++    // Only the blended passes' programs gather on their vertices (light_vertices).
++    program.set(
++        "probe_vertex_light",
++        renderer::render_opt::enabled(renderer::render_opt::Opt::BlendedVertexLight) ? 1 : 0
++    );
+     step.premultiplied = false;
+     program.set("gameplay_rim_lift", m_gameplay_rim_lift[0], m_gameplay_rim_lift[1]);
+     program.set("glow_split", step.moby_step.glow_split);
 diff --git a/port/polaris/features/scene/level_layer_internal.h b/port/polaris/features/scene/level_layer_internal.h
 index 623660b3..c20956ba 100644
 --- a/port/polaris/features/scene/level_layer_internal.h
@@ -3388,11 +4660,200 @@ index 623660b3..c20956ba 100644
  };
  
  // One group drawn in a step: its instances and the run of primitives being joined.
+diff --git a/port/polaris/features/scene/level_lighting.h b/port/polaris/features/scene/level_lighting.h
+index 5b4b771d..79b55b50 100644
+--- a/port/polaris/features/scene/level_lighting.h
++++ b/port/polaris/features/scene/level_lighting.h
+@@ -44,6 +44,10 @@ public:
+     // Enhanced surface history uses the already submitted hero pose and joint palette.
+     [[nodiscard]] virtual std::string mesh_vertex(std::string source) const { return source; }
+ 
++    // Returns the GLSL a mesh vertex stage takes in to gather the baked light on its vertices, for
++    // the blended passes; empty for a lighting without it.
++    [[nodiscard]] virtual std::string vertex_light_source() const { return {}; }
++
+     // Return the mesh stages that draw only the game's own light, with no probe, reflection, fog
+     // or floating code; empty when the lighting has no such form.
+     [[nodiscard]] virtual std::string game_light_vertex(std::string) const { return {}; }
+diff --git a/port/polaris/features/scene/level_upload.cpp b/port/polaris/features/scene/level_upload.cpp
+index 1d1c0449..27d9424a 100644
+--- a/port/polaris/features/scene/level_upload.cpp
++++ b/port/polaris/features/scene/level_upload.cpp
+@@ -738,6 +738,11 @@ bool LevelScene::build_scene_shaders(std::string& error) {
+         recipe_input.game_fragment = m_lighting->game_light_fragment(shaders::mesh_frag);
+     }
+ 
++    // The blended passes gather their baked light on the vertices.
++    if (m_lighting) {
++        recipe_input.vertex_light = m_lighting->vertex_light_source();
++    }
++
+     m_early_capable = recipe_input.early = m_lighting && m_lighting->early_supported();
+ 
+     // The early fragment shader is built only when the lighting supports the early pass.
+diff --git a/port/polaris/features/scene/shader_recipes.h b/port/polaris/features/scene/shader_recipes.h
+index 201ce253..1c5a8e47 100644
+--- a/port/polaris/features/scene/shader_recipes.h
++++ b/port/polaris/features/scene/shader_recipes.h
+@@ -27,10 +27,34 @@ struct SceneShaderInputs {
+     // The mesh stages that draw only the game's own light; empty when there is no such form.
+     std::string game_vertex;
+     std::string game_fragment;
++    // The GLSL a vertex stage gathers the baked light with (mesh.vert); empty without it.
++    std::string vertex_light;
+ };
+ 
+ namespace shader_recipe_detail {
+ 
++// Has a blended pass gather its baked light on the vertices, in both of its stages; without the
++// GLSL for it the sources stay as they are.
++inline void light_vertices(
++    const SceneShaderInputs& input, std::string& vertex, std::string& fragment
++) {
++    const std::string marker = "// OPENRAC_PROBE_VERTEX_SOURCE";
++    const auto at = vertex.find(marker);
++
++    // The game's own light and plain rendering gather nothing.
++    if (input.vertex_light.empty() || at == std::string::npos) {
++        return;
++    }
++
++    vertex.replace(
++        at, marker.size(), "#define OPENRAC_PROBE_VERTEX_STAGE 1\n" + input.vertex_light
++    );
++
++    for (std::string* source : {&vertex, &fragment}) {
++        source->insert(source->find('\n') + 1, "#define OPENRAC_PROBE_VERTEX 1\n");
++    }
++}
++
+ // Emits the probe fallback programs, probe mode 0, in slots 23 and 24.
+ template <class Emit>
+ bool probe_fallback_recipes(
+@@ -87,9 +111,18 @@ bool probe_recipes(
+     std::string fast(fragment);
+ 
+     fast.insert(fast.find('\n') + 1, "#define OPENRAC_PROBE_FAST 1\n");
++    // The vertices gather as the fragments do: both leave the sparse probes' depth test out.
++    std::string fast_vertex(mesh_vertex);
++
++    light_vertices(input, fast_vertex, fast);
++
++    // Only a source that gathers on its vertices has a use for the define.
++    if (!input.vertex_light.empty()) {
++        fast_vertex.insert(fast_vertex.find('\n') + 1, "#define OPENRAC_PROBE_FAST 1\n");
++    }
+ 
+     // The cheaper probe light and the two coverage views, in slots 3 to 5.
+-    return emit(3, "mesh (cheaper probe light)", mesh_vertex, fast, error)
++    return emit(3, "mesh (cheaper probe light)", fast_vertex, fast, error)
+            && emit(4, "mesh (probe coverage)", coverage_vertex, coverage, error)
+            && emit(5, "mesh (solid, probe coverage)", coverage_vertex, coverage_solid, error);
+ }
+@@ -287,14 +320,25 @@ bool translucent_recipes(const SceneShaderInputs& input, Emit& emit, std::string
+ 
+     static_translucent =
+         renderer::shader_constants(std::move(static_translucent), {{"translucent_pass", 1}});
++    // The early-lit program below gathers nothing: it keeps the vertex stage without the probes.
++    const std::string early_vertex = static_vertex;
++
++    light_vertices(input, static_vertex, static_translucent);
++    std::string fast_vertex(static_vertex);
++
+     // The default blended static pass reads cheaper probe light and shadows (Enhanced is
+     // allowed to be lossy, probe-fast-blended); the full one stays as the reference.
+     std::string static_fast(static_translucent);
+ 
+     static_fast.insert(static_fast.find('\n') + 1, "#define OPENRAC_PROBE_FAST 1\n");
+ 
++    // The vertices gather as the fragments do.
++    if (!input.vertex_light.empty()) {
++        fast_vertex.insert(fast_vertex.find('\n') + 1, "#define OPENRAC_PROBE_FAST 1\n");
++    }
++
+     // The cheaper static translucent program in slot 16, the full reference in 17.
+-    if (!emit(16, "static translucent colour", static_vertex, static_fast, error)
++    if (!emit(16, "static translucent colour", fast_vertex, static_fast, error)
+         || !emit(
+             17,
+             "static translucent colour, full probe light",
+@@ -310,7 +354,7 @@ bool translucent_recipes(const SceneShaderInputs& input, Emit& emit, std::string
+         const auto early = early_translucent_fragment(input.early_fragment);
+ 
+         // The early-lit static translucent program, in slot 18.
+-        if (!emit(18, "static translucent colour, early lighting", static_vertex, early, error)) {
++        if (!emit(18, "static translucent colour, early lighting", early_vertex, early, error)) {
+             return false;
+         }
+     }
+@@ -368,6 +412,7 @@ bool game_light_recipes(const SceneShaderInputs& input, Emit& emit, std::string&
+     lean.vertex = input.game_vertex;
+     lean.fragment = input.game_fragment;
+     lean.early = false;
++    lean.vertex_light.clear();
+     std::string solid(lean.fragment);
+ 
+     solid.insert(solid.find('\n') + 1, "#define OPENRAC_SOLID 1\n");
 diff --git a/port/polaris/shaders/viewer/mesh.frag b/port/polaris/shaders/viewer/mesh.frag
-index 8d442038..db275d51 100644
+index 8d442038..3b6d8308 100644
 --- a/port/polaris/shaders/viewer/mesh.frag
 +++ b/port/polaris/shaders/viewer/mesh.frag
-@@ -993,6 +993,12 @@ void main() {
+@@ -570,6 +570,38 @@ vec3 standard_surface(vec3 diffuse, vec3 albedo, vec3 indirect, vec3 n, vec3 tow
+     return base + specular * reflection_colour * tint * optics.z;
+ }
+ 
++#ifdef OPENRAC_PROBE_VERTEX
++uniform int probe_vertex_light;
++in vec4 v_vertex_light;
++in vec2 v_vertex_light_squares;
++
++// How far the baked light on a triangle's corners may spread (its standard deviation over its
++// mean, squared), and how far the corners may lie apart (the mean squared distance in world units:
++// sides of about three), for the light between them to be read off the corners.
++const float kVertexLightSpread = 0.01;
++const float kVertexLightReach = 3.0;
++
++// Returns whether the light mesh.vert gathered on the triangle's corners holds at this pixel, and
++// the light. Where the corners disagree (one under the ground or in another room, the silhouette
++// of a round shape, a large face) the pixel gathers its own.
++bool vertex_light(vec3 n, vec3 toward_camera, out vec3 light) {
++    light = v_vertex_light.rgb;
++    if (probe_vertex_light == 0 || abs(v_vertex_light.w) < 0.999) {
++        return false;
++    }
++    // The pixel shades the side the corners gathered, and its normal was not bent to the face.
++    if (dot(n, probe_unit(v_normal)) * v_vertex_light.w < 0.97) {
++        return false;
++    }
++    // The mean of the squares less the square of the mean: the variance over the corners. Light
++    // under a hundredth of an 8-bit step's is dark on every corner.
++    float squared = dot(light, light);
++    float reach = v_vertex_light_squares.y - dot(toward_camera, toward_camera);
++    return v_vertex_light_squares.x - squared <= kVertexLightSpread * squared + 1e-7
++        && reach <= kVertexLightReach;
++}
++#endif
++
+ vec3 probe_surface(vec4 texel, vec3 original) {
+ #ifdef OPENRAC_CLOUD_SHADOWS
+     cloud_sun_attenuation = 1.0;
+@@ -734,8 +766,13 @@ vec3 probe_surface(vec4 texel, vec3 original) {
+         indirect = cached_lighting.rgb;
+         covered = cached_surface;
+ #else
+-        vec3 bias = probe_surface_bias(n, toward_camera);
+-        covered = sample_probe_irradiance(v_world_position, n, bias, indirect);
++#ifdef OPENRAC_PROBE_VERTEX
++        covered = vertex_light(n, toward_camera, indirect);
++#endif
++        if (!covered) {
++            vec3 bias = probe_surface_bias(n, toward_camera);
++            covered = sample_probe_irradiance(v_world_position, n, bias, indirect);
++        }
+ #endif
+     }
+ #endif
+@@ -993,6 +1030,12 @@ void main() {
              if (glow_split != 0 && effect_additive == 0 && effect_half != glow_split) {
                  discard;
              }
@@ -3405,6 +4866,68 @@ index 8d442038..db275d51 100644
              rgb = min(c.rgb, vec3(1.0));
              alpha = c.a;
              additive_effect = effect_additive != 0;
+diff --git a/port/polaris/shaders/viewer/mesh.vert b/port/polaris/shaders/viewer/mesh.vert
+index ce52a1e9..94955604 100644
+--- a/port/polaris/shaders/viewer/mesh.vert
++++ b/port/polaris/shaders/viewer/mesh.vert
+@@ -133,6 +133,18 @@ out vec3 v_emission_colour;
+ // when the camera stood by a wall.
+ out vec2 v_fog_w;
+ 
++#ifdef OPENRAC_PROBE_VERTEX
++// Blended faces lay many layers over the same pixels, and each gathered the baked light anew. The
++// baked light changes slowly, so it is gathered here, and mesh.frag (vertex_light) uses it wherever
++// the triangle's corners agree. probes.glsl is inserted before main().
++uniform int probe_vertex_light;
++// The irradiance on the vertex, and which side of its normal it was gathered on (1, -1; 0 none).
++out vec4 v_vertex_light;
++// The squares of the irradiance and of the distance to the camera: with the interpolated values
++// they give mesh.frag how far the triangle's corners differ.
++out vec2 v_vertex_light_squares;
++#endif
++
+ const int kPaletteWidth = 1024;
+ const int kLightWidth = 1024;
+ 
+@@ -193,6 +205,8 @@ vec3 world_key_light(vec3 nw) {
+ }
+ #endif
+ 
++// OPENRAC_PROBE_VERTEX_SOURCE
++
+ void main() {
+     vec4 p = vec4(position, 1.0);
+     vec3 n = normal;
+@@ -438,6 +452,29 @@ void main() {
+         v_key_share = key_light_share(world_key_light(nw) * tint.rgb, v_colour.rgb);
+     }
+ #endif
++#ifdef OPENRAC_PROBE_VERTEX
++    v_vertex_light = vec4(0.0);
++    v_vertex_light_squares = vec2(0.0);
++    bool probe_lit = probe_vertex_light != 0 && probe_mode != 0 && probe_receiver != 0
++        && dot(v_normal, v_normal) > 1e-12;
++#ifndef OPENRAC_STATIC_COLOUR
++    // A glow packet and an interface moby stay unlit (mesh.frag, probe_surface).
++    probe_lit = probe_lit && v_glow == 0 && !(probe_receiver == 2 && moby_light.w > 1.5);
++#endif
++    if (probe_lit) {
++        vec3 toward_camera = transpose(mat3(view)) * -(view * world).xyz;
++        vec3 facing = normalize(v_normal);
++        float side = dot(facing, toward_camera) < 0.0 ? -1.0 : 1.0;
++        facing *= side;
++        vec3 gathered;
++        sample_probe_irradiance(
++            world.xyz, facing, probe_surface_bias(facing, toward_camera), gathered
++        );
++        v_vertex_light = vec4(gathered, side);
++        v_vertex_light_squares =
++            vec2(dot(gathered, gathered), dot(toward_camera, toward_camera));
++    }
++#endif
+ #ifndef OPENRAC_COLOUR_SPECIALISED
+     if (metal_pass != 0) {
+         // A separate pane uses its actual depth and only the instance's fade.
 diff --git a/port/runtime/memory.cpp b/port/runtime/memory.cpp
 index 837b51f2..e86d5ee0 100644
 --- a/port/runtime/memory.cpp
@@ -3470,3 +4993,60 @@ index 837b51f2..e86d5ee0 100644
  #else  // POSIX
  
  namespace {
+diff --git a/port/tests/renderer_textures_pin_test.cpp b/port/tests/renderer_textures_pin_test.cpp
+index 7584c834..8edbdd18 100644
+--- a/port/tests/renderer_textures_pin_test.cpp
++++ b/port/tests/renderer_textures_pin_test.cpp
+@@ -719,6 +719,44 @@ void test_passing_images() {
+     CHECK(pool.ui_image(1, picture) == kept);
+ }
+ 
++// An effect's image that is another one every tick goes some time after its last draw; one still
++// drawn, and one with the same content drawn again in time, keep their textures.
++void test_changing_images() {
++    TexturePool pool;
++    const Rgba8Image picture(16, 16);
++    const auto effect = [&](std::uint64_t hash) {
++        return pool.ui_image(hash, picture, nullptr, ImageUse::Effect);
++    };
++    const TextureHandle still = effect(1);
++    const TextureHandle interface_image = pool.ui_image(1, picture);
++    const std::size_t before = pool.size();
++
++    CHECK(still != interface_image);
++
++    // A new image every second frame, for much longer than one is kept.
++    for (std::uint64_t i = 0; i < TexturePool::kKeepUiFrames * 2; ++i) {
++        CHECK(effect(1) == still);
++        const TextureHandle made = effect(1000 + i);
++
++        pool.end_frame();
++        CHECK(effect(1000 + i) == made);
++        pool.end_frame();
++        CHECK(pool.size() <= before + TexturePool::kKeepUiFrames / 2 + 1);
++    }
++
++    // Not drawn since the start, the interface's image is made anew, and is found again after.
++    const TextureHandle again = pool.ui_image(1, picture);
++
++    CHECK(pool.ui_image(1, picture) == again);
++
++    // Once nothing is drawn, all of them go.
++    for (std::uint32_t i = 0; i <= TexturePool::kKeepUiFrames; ++i) {
++        pool.end_frame();
++    }
++
++    CHECK(pool.size() == before - 2);
++}
++
+ // ---- sharp_cells.cpp ----
+ 
+ // Returns a cell of `texture` (16 wide) at x, y, w x h, its pictures of `scale` from `seed`.
+@@ -2109,6 +2147,7 @@ int main() {
+     test_distance_fields();
+     test_retirement();
+     test_passing_images();
++    test_changing_images();
+     test_sharp_cells();
+     test_pcsx2_pack();
+     test_double_block_alpha();

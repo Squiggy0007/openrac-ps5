@@ -1,4 +1,5 @@
-- Launcher: every page scrolls all the way back up, and the words above and below what you are on come into view with it instead of being cut off.
-- Launcher: pressing Check now keeps you on that button while it checks.
-- All games, enhanced graphics: the invisible parts of explosions and fading objects are no longer lit, which costs the graphics chip less when one fills the screen. The picture is the same.
-- Diagnostics recordings tell much more: small pictures of the slow moments, what each see-through object and explosion costs, the settings and the build. A recording may skip a few frames more than play does.
+- All games, enhanced graphics: grass, glass and explosions work out bounced light at their corners instead of in every pixel wherever the corners agree. They cost the graphics chip much less up close. In-game menu, Developer: "Quick see-through lighting" switches it off to compare.
+- All games: a frame that is ready just before the picture changes is seen in time, so fewer frames show late.
+- All games: texture sharpening has 256 MB instead of 64, so a view's surfaces are all sharpened, not whichever came first.
+- All games: effect images that change all the time are let go. They were kept for as long as the game ran.
+- All games: less work for FSR, corner shading and the processor, and loading uses the PS5's 13 processor threads instead of counting 16.

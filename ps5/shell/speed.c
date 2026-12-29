@@ -468,3 +468,25 @@ void ps5_speed_start(void)
     int r = pthread_create(&s, NULL, sampler, NULL);
     say("sampler: signal %d thread %d", bad, r);
 }
+
+#ifndef LAUNCHER
+/* The driver, waiting for a frame, looks again only every millisecond once it has waited 1.5 ms (radv_ps5_winsys.c): a
+ * frame done just before the picture changes could be seen too late for it, and showed one picture later. It looks every
+ * tenth of one. */
+void __real_radv_ps5_sleep_us(unsigned microseconds);
+void __wrap_radv_ps5_sleep_us(unsigned microseconds) { __real_radv_ps5_sleep_us(microseconds > 100 ? 100 : microseconds); }
+
+/* The console counts 16 processors; an app's threads run on 13 of them (as baker/ps5_hooks.c for the launcher). */
+int32_t scePthreadGetaffinity(pthread_t t, uint64_t *mask);
+long __real_sysconf(int name);
+long __wrap_sysconf(int name)
+{
+    if (name == _SC_NPROCESSORS_ONLN || name == _SC_NPROCESSORS_CONF) {
+        static volatile long known;
+        uint64_t mask = 0;
+        if (!known && scePthreadGetaffinity(pthread_self(), &mask) == 0 && mask) known = __builtin_popcountll(mask);
+        if (known) return known;
+    }
+    return __real_sysconf(name);
+}
+#endif

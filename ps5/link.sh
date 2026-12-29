@@ -16,7 +16,7 @@ BUILD="$TARGET.ps5"; rm -rf "$BUILD"; mkdir -p "$BUILD/obj" "$BUILD/stubs"; TOOL
 if [[ ! -x "$TOOL" ]]; then mkdir -p "$(dirname "$TOOL")"; clang++ -std=c++20 -O2 -I "$VK/.deps/native/zlib/root/usr/include" "$NATIVE"/{native_app_builder,self_container,elf_object,sce_module_writer}.cpp "$VK/.deps/native/zlib/root/usr/lib/libz.a" -o "$TOOL"; fi
 LIBC_PRX="$NATIVE/runtime/libc.prx"; (cd "$NATIVE/runtime" && sha256sum -c libc.prx.sha256 >/dev/null) || die "libc.prx differs from its pinned fingerprint"
 T=(-O2 -Wall -fno-plt -fno-stack-protector -ffunction-sections -fdata-sections)
-VERSION="$(cat "$HERE/VERSION")"; id="$(basename "$TARGET")"; id="${id#openrac-}"; GAME_NAME="${id%%-*}"; GAME_VERSION="${id#*-}"; KIND=(-DGAME="\"$GAME_NAME\"" -DGAME_VERSION="\"$GAME_VERSION\""); WRAPS=(); [[ "$id" == launcher ]] && { KIND=(-DLAUNCHER=1); INPUTS+=(${LAUNCHER_EXTRA:-}); WRAPS=(--wrap=sysconf); }
+VERSION="$(cat "$HERE/VERSION")"; id="$(basename "$TARGET")"; id="${id#openrac-}"; GAME_NAME="${id%%-*}"; GAME_VERSION="${id#*-}"; KIND=(-DGAME="\"$GAME_NAME\"" -DGAME_VERSION="\"$GAME_VERSION\""); WRAPS=(--wrap=sysconf --wrap=radv_ps5_sleep_us); [[ "$id" == launcher ]] && { KIND=(-DLAUNCHER=1); INPUTS+=(${LAUNCHER_EXTRA:-}); WRAPS=(--wrap=sysconf); }
 cc() { local s="$1" o="$2"; shift 2; "$TCC" -std=gnu11 "${T[@]}" "$@" -c "$s" -o "$BUILD/obj/$o.o"; }
 cc "$M1/shim/ps5_shim.c" shim -DPS5_TITLE -w; cc "$M1/shim/execinfo_stub.c" execinfo; cc "$HERE/shell/dl_stubs.c" dl
 "$AR" rcs "$BUILD/obj/libshim.a" "$BUILD"/obj/{shim,execinfo,dl}.o
