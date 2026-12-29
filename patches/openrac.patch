@@ -1869,6 +1869,230 @@ index c057bbd7..70286391 100644
  
  }  // namespace
  
+diff --git a/port/polaris/enhanced/renderer/shaders/water.glsl b/port/polaris/enhanced/renderer/shaders/water.glsl
+index c969d11d..3c6cf1d7 100644
+--- a/port/polaris/enhanced/renderer/shaders/water.glsl
++++ b/port/polaris/enhanced/renderer/shaders/water.glsl
+@@ -224,7 +224,14 @@ vec3 effect_material(vec3 painted) {
+ #endif
+     vec2 maintained_current=flow.xy*.8*water_current_scale;
+     int sample_body=water_sim_shared_body(chosen,v_water_rest.z);
+-    vec4 wave=water_sim_sample(water_wave_map,v_water_rest.xy,sample_body,map_uv,maintained_current);
++    vec4 wave,gradients;
++    float rotation,compression,crest_curvature;
++    if(water_sim_local!=0) {
++        gradients=water_sim_surface(water_wave_map,v_water_rest.xy,sample_body,maintained_current,wave,rotation,compression,crest_curvature);
++    } else {
++        wave=water_sim_sample(water_wave_map,v_water_rest.xy,sample_body,map_uv,maintained_current);
++        gradients=water_surface_gradients(uv+.5,water_atlas[chosen].xy,vec2(size),dx,wave.x,rotation,compression,crest_curvature);
++    }
+     float h=wave.x;
+     if(water_debug_view==1) {
+         float value=clamp(h/max(water_debug_height_limit,.001),-1.,1.);
+@@ -244,10 +251,6 @@ vec3 effect_material(vec3 painted) {
+ #else
+     vec3 rest_normal=normalize(cross(dFdx(v_water_rest),dFdy(v_water_rest)));
+ #endif
+-    float rotation,compression,crest_curvature;
+-    vec4 gradients=water_sim_local!=0
+-        ?water_sim_gradients(water_wave_map,v_water_rest.xy,sample_body,maintained_current,h,rotation,compression,crest_curvature)
+-        :water_surface_gradients(uv+.5,water_atlas[chosen].xy,vec2(size),dx,h,rotation,compression,crest_curvature);
+     // A small optical ripple carried by the simulated flow makes horizontal
+     // eddies visible without inventing extra mesh displacement.
+     vec2 gradient=gradients.xy+gradients.zw*.045;
+diff --git a/port/polaris/enhanced/renderer/shaders/water_window.glsl b/port/polaris/enhanced/renderer/shaders/water_window.glsl
+index 90d90de2..147bbacd 100644
+--- a/port/polaris/enhanced/renderer/shaders/water_window.glsl
++++ b/port/polaris/enhanced/renderer/shaders/water_window.glsl
+@@ -21,21 +21,57 @@ float water_sim_fade(vec2 p,int body) {
+     return water_sim_weight*(1.-smoothstep(water_sim_window.z*water_sim_window.w*.375,water_sim_window.z*water_sim_window.w*.46875,length(p-centre)));
+ }
+ // Catmull-Rom height reconstruction on the repeating simulation torus, in FP32.
+-// Merge the positive middle weights into bilinear taps: nine reads instead of sixteen.
+-float water_sim_bicubic_height(sampler2D field,vec2 uv) {
+-    vec2 size=vec2(textureSize(field,0));
+-    vec2 pixel=uv*size-.5,base=floor(pixel),f=pixel-base;
++// The weights of the four texels an axis reads, `f` of the way from the second to the third.
++void water_sim_weights(vec2 f,out vec4 x,out vec4 y) {
+     vec2 f2=f*f,f3=f2*f;
+     vec2 w0=-.5*f+f2-.5*f3;
+     vec2 w1=vec2(1.)-2.5*f2+1.5*f3;
+     vec2 w2=.5*f+2.*f2-1.5*f3;
+     vec2 w3=-.5*f2+.5*f3;
+-    vec2 middle=w1+w2;
+-    vec2 a=(base-.5)/size,b=(base+.5+w2/middle)/size,c=(base+2.5)/size;
+-    return dot(vec3(w0.y,middle.y,w3.y),vec3(
+-        dot(vec3(w0.x,middle.x,w3.x),vec3(textureLod(field,vec2(a.x,a.y),0.).x,textureLod(field,vec2(b.x,a.y),0.).x,textureLod(field,vec2(c.x,a.y),0.).x)),
+-        dot(vec3(w0.x,middle.x,w3.x),vec3(textureLod(field,vec2(a.x,b.y),0.).x,textureLod(field,vec2(b.x,b.y),0.).x,textureLod(field,vec2(c.x,b.y),0.).x)),
+-        dot(vec3(w0.x,middle.x,w3.x),vec3(textureLod(field,vec2(a.x,c.y),0.).x,textureLod(field,vec2(b.x,c.y),0.).x,textureLod(field,vec2(c.x,c.y),0.).x))));
++    x=vec4(w0.x,w1.x,w2.x,w3.x);
++    y=vec4(w0.y,w1.y,w2.y,w3.y);
++}
++// The sixteen heights in four gathers: exact texels, without a bilinear unit's rounded weights.
++float water_sim_bicubic_height(sampler2D field,vec2 uv) {
++    vec2 size=vec2(textureSize(field,0));
++    vec2 pixel=uv*size-.5,base=floor(pixel);
++    vec4 wx,wy;
++    water_sim_weights(pixel-base,wx,wy);
++    // A gather gives (low x, high y), (high, high), (high x, low y), (low, low).
++    vec4 a=textureGather(field,base/size,0);
++    vec4 b=textureGather(field,(base+vec2(2,0))/size,0);
++    vec4 c=textureGather(field,(base+vec2(0,2))/size,0);
++    vec4 d=textureGather(field,(base+vec2(2,2))/size,0);
++    return dot(wy,vec4(dot(wx,vec4(a.wz,b.wz)),dot(wx,vec4(a.xy,b.xy)),
++                       dot(wx,vec4(c.wz,d.wz)),dot(wx,vec4(c.xy,d.xy))));
++}
++// The heights a whole cell to each side of `uv` (left, right, bottom, top) and at it. All five
++// share one fraction, so the 6 by 6 texels under their kernels are read once, in nine gathers,
++// where five separate reconstructions read them 45 times.
++vec4 water_sim_bicubic_cross(sampler2D field,vec2 uv,out float centre) {
++    vec2 size=vec2(textureSize(field,0));
++    vec2 pixel=uv*size-.5,base=floor(pixel);
++    vec4 wx,wy;
++    water_sim_weights(pixel-base,wx,wy);
++    // Rows of six texels, from two below the base texel to three above it.
++    vec3 lo[6],hi[6];
++    for(int j=0;j<3;++j) {
++        float y=float(j*2-1);
++        vec4 a=textureGather(field,(base+vec2(-1,y))/size,0);
++        vec4 b=textureGather(field,(base+vec2(1,y))/size,0);
++        vec4 c=textureGather(field,(base+vec2(3,y))/size,0);
++        lo[j*2]=vec3(a.wz,b.w);hi[j*2]=vec3(b.z,c.wz);
++        lo[j*2+1]=vec3(a.xy,b.x);hi[j*2+1]=vec3(b.y,c.xy);
++    }
++    float row[6];
++    for(int j=0;j<6;++j) row[j]=dot(wx,vec4(lo[j].yz,hi[j].xy));
++    centre=dot(wy,vec4(row[1],row[2],row[3],row[4]));
++    vec4 left=vec4(dot(wx,vec4(lo[1],hi[1].x)),dot(wx,vec4(lo[2],hi[2].x)),
++                   dot(wx,vec4(lo[3],hi[3].x)),dot(wx,vec4(lo[4],hi[4].x)));
++    vec4 right=vec4(dot(wx,vec4(lo[1].z,hi[1])),dot(wx,vec4(lo[2].z,hi[2])),
++                    dot(wx,vec4(lo[3].z,hi[3])),dot(wx,vec4(lo[4].z,hi[4])));
++    return vec4(dot(wy,left),dot(wy,right),
++                dot(wy,vec4(row[0],row[1],row[2],row[3])),dot(wy,vec4(row[2],row[3],row[4],row[5])));
+ }
+ vec4 water_sim_sample(sampler2D field,vec2 p,int body,vec2 legacy_uv,vec2 current) {
+ #ifndef OPENRAC_WATER_LOCAL
+@@ -61,3 +97,32 @@ vec4 water_sim_gradients(sampler2D field,vec2 p,int body,vec2 current,float heig
+     curvature=(4.*height-left.x-right.x-bottom.x-top.x)/(dx*dx);
+     return vec4(right.x-left.x,top.x-bottom.x,right.w-left.w,top.w-bottom.w)/(2.*dx);
+ }
++// The surface at `p` and its slopes: water_sim_sample there and water_sim_gradients around it, with
++// the five height reconstructions they share done as one.
++vec4 water_sim_surface(sampler2D field,vec2 p,int body,vec2 current,out vec4 wave,out float rotation,out float compression,out float curvature) {
++    float dx=water_sim_window.z;
++    vec2 px=vec2(dx,0),py=vec2(0,dx);
++    wave=vec4(0,current,water_sim_marker(p));
++    vec4 left=vec4(0,current,water_sim_marker(p-px)),right=vec4(0,current,water_sim_marker(p+px));
++    vec4 bottom=vec4(0,current,water_sim_marker(p-py)),top=vec4(0,current,water_sim_marker(p+py));
++    float fade=water_sim_fade(p,body);
++    vec4 fades=vec4(water_sim_fade(p-px,body),water_sim_fade(p+px,body),
++                    water_sim_fade(p-py,body),water_sim_fade(p+py,body));
++    // Past the window every sample is the water at rest.
++    if(fade>0. || any(greaterThan(fades,vec4(0)))) {
++        vec2 uv=fract(p/(water_sim_window.z*water_sim_window.w));
++        vec2 step_x=vec2(1./float(textureSize(field,0).x),0),step_y=vec2(0,1./float(textureSize(field,0).y));
++        float centre;
++        vec4 heights=water_sim_bicubic_cross(field,uv,centre);
++        // Currents and the marker keep their bilinear samples.
++        wave=mix(wave,vec4(centre,textureLod(field,uv,0.).yzw),max(fade,0.));
++        left=mix(left,vec4(heights.x,textureLod(field,uv-step_x,0.).yzw),max(fades.x,0.));
++        right=mix(right,vec4(heights.y,textureLod(field,uv+step_x,0.).yzw),max(fades.y,0.));
++        bottom=mix(bottom,vec4(heights.z,textureLod(field,uv-step_y,0.).yzw),max(fades.z,0.));
++        top=mix(top,vec4(heights.w,textureLod(field,uv+step_y,0.).yzw),max(fades.w,0.));
++    }
++    rotation=(right.z-left.z-top.y+bottom.y)/(2.*dx);
++    compression=-(right.y-left.y+top.z-bottom.z)/(2.*dx);
++    curvature=(4.*wave.x-left.x-right.x-bottom.x-top.x)/(dx*dx);
++    return vec4(right.x-left.x,top.x-bottom.x,right.w-left.w,top.w-bottom.w)/(2.*dx);
++}
+diff --git a/port/polaris/enhanced/tests/water_sampling_gpu.cpp b/port/polaris/enhanced/tests/water_sampling_gpu.cpp
+index eaa6f155..0eb0f565 100644
+--- a/port/polaris/enhanced/tests/water_sampling_gpu.cpp
++++ b/port/polaris/enhanced/tests/water_sampling_gpu.cpp
+@@ -41,6 +41,75 @@ double reference(const std::array<Cell, kCount>& image, double x, double y) {
+ }
+ }  // namespace
+ 
++// The surface read as one against the five separate samples it stands for, inside the window, over
++// its fading edge, past it and across the torus's seams.
++static void check_surface(Context& fixture) {
++    using namespace gl;
++    renderer::Shader shader;
++
++    const std::string fragment =
++        std::string("#version 410 core\n") + lighting::shaders::water_window_glsl + R"(
++uniform sampler2D field;
++layout(location=0) out vec4 result;
++void main() {
++    ivec2 at=ivec2(gl_FragCoord.xy);
++    vec2 span=vec2(water_sim_window.z*water_sim_window.w);
++    vec2 p=water_sim_window.xy+(vec2(at)+vec2(.31,.67))/16.*span*1.1-.05*span;
++    vec2 current=vec2(.3,-.2);
++    vec4 wave,one,want=water_sim_sample(field,p,1,vec2(0),current);
++    float r,c,k,r1,c1,k1;
++    vec4 slopes=water_sim_gradients(field,p,1,current,want.x,r,c,k);
++    one=water_sim_surface(field,p,1,current,wave,r1,c1,k1);
++    vec4 far=max(abs(wave-want),abs(one-slopes));
++    float most=max(max(far.x,far.y),max(far.z,far.w));
++    most=max(most,max(abs(r-r1),max(abs(c-c1),abs(k-k1)*.05)));
++    result=vec4(most<2e-4?0.:1.,most*1000.,length(slopes)>.01?1.:0.,1.);
++})";
++    const bool built =
++        shader.build("water surface read as one", fixture.vertex, fragment, fixture.error);
++    CHECK(built);
++
++    // Stop after a failed build.
++    if (!built) {
++        return;
++    }
++
++    std::array<Cell, kCount> image{};
++
++    // Every channel varies.
++    for (unsigned i = 0; i < kCount; ++i) {
++        const float x = float(i % kWidth), y = float(i / kWidth);
++
++        image[i] = {.04f * std::sin(x * 1.3f) + .02f * std::cos(y * 1.7f),
++                    .5f * std::cos(x * .9f + y),
++                    .4f * std::sin(y * 1.1f - x),
++                    .5f + .3f * std::sin(x * .7f + y * 1.9f)};
++    }
++
++    glActiveTexture(GL_TEXTURE0);
++    glBindTexture(GL_TEXTURE_2D, fixture.texture);
++    glTexImage2D(
++        GL_TEXTURE_2D, 0, gl::GL_RGBA32F, kWidth, kWidth, 0, GL_RGBA, GL_FLOAT, image.data()
++    );
++    shader.use();
++    glUniform1i(shader.uniform("field"), 0);
++    glUniform1i(shader.uniform("water_sim_body"), 1);
++    glUniform1f(shader.uniform("water_sim_weight"), 1.f);
++    glUniform4f(shader.uniform("water_sim_window"), -3.f, 5.f, .25f, float(kWidth));
++    glViewport(0, 0, kWidth, kWidth);
++    openrac::test::graph_draw(glDrawArrays, GL_TRIANGLES, 0, 3);
++    glReadPixels(0, 0, kWidth, kWidth, GL_RGBA, GL_UNSIGNED_BYTE, fixture.pixels.data());
++    unsigned moving = 0;
++
++    // Every pixel agrees, and most of them have slopes to agree on.
++    for (unsigned i = 0; i < kCount; ++i) {
++        CHECK(fixture.pixels[i * 4] == 0);
++        moving += fixture.pixels[i * 4 + 2] != 0 ? 1u : 0u;
++    }
++
++    CHECK(moving > kCount / 2);
++}
++
+ void check_sampling(Context& fixture) {
+     using namespace gl;
+     renderer::Shader shader;
+@@ -118,5 +187,7 @@ void main() {
+             }
+         }
+     }
++
++    check_surface(fixture);
+ }
+ }  // namespace openrac::test::water
 diff --git a/port/polaris/enhanced/tools/baker/sources/activation.cpp b/port/polaris/enhanced/tools/baker/sources/activation.cpp
 index fc0d6ba3..471f38f9 100644
 --- a/port/polaris/enhanced/tools/baker/sources/activation.cpp
