@@ -503,7 +503,7 @@ const std::vector<Setting>& settings() {
         {"early_lighting_quality", "Early Lit cache quality", "choice", "Normal stores one lighting sample per 4x4 pixels. High stores one per 2x2 pixels.", "normal", {{"normal", "Normal"}, {"high", "High"}}},
         {"agx_preview", "Color Correction", "bool", "Balances colour and contrast for a softer, more natural image, and lets you adjust brightness.", "1", {}},
         {"agx_brightness", "Brightness", "float", "Makes the image darker or brighter.", "0.5", {}, 0, 1, 0.01},
-        {"motion_blur", "Motion blur", "bool", "Subtle motion blur to enhance animations.", "1", {}},
+        {"motion_blur", "Motion blur", "bool", "Subtle motion blur to enhance animations. Takes about 3 ms of a frame at 4K, so it can cost frames.", "0", {}},
         {"motion_blur_quality", "Motion blur quality", "choice", "Quality finds blur trails at full resolution. Performance costs less with nearly the same trails.", "performance",
          {{"performance", "Performance"}, {"quality", "Quality"}}},
         {"temporal_sharpness", "Upscaling sharpening", "float", "", "0.2", {}, 0, 1, 0.05, true},
@@ -543,7 +543,7 @@ bool set_enabled(const Paths& paths, const Version& v, bool on, const char* pres
     static const char* const classic[15] = {"100", "off", "1", "medium", "soft", "low", "0", "normal", "low", "0", "0", "0", "1", "0", "normal"};
     static const char* const balanced[15] = {"100", "balanced", "1", "medium", "soft", "performance", "1", "edge-aware", "medium", "1", "0", "1", "1", "1", "normal"};
     std::string text = ini::with_value(files::read(paths.settings(v)).value_or(""), "enhanced_rendering", on ? "1" : "0");
-    if (preset) for (int i = 0; i < 15; i++) text = ini::with_value(text, keys[i], (std::strcmp(preset, "classic") == 0 ? classic : balanced)[i]);
+    if (preset) for (int i = 0; i < 15; i++) if (std::strcmp(keys[i], "motion_blur") != 0) text = ini::with_value(text, keys[i], (std::strcmp(preset, "classic") == 0 ? classic : balanced)[i]);
     return files::write_whole(paths.settings(v), text, error);
 }
 

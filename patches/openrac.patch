@@ -24,6 +24,301 @@ index 06811292..4f66a8e1 100644
    add_library(openrac_taunter_output STATIC taunter/output/device_sdl.cpp)
    target_link_libraries(openrac_taunter_output PUBLIC openrac_common openrac_sdl3 openrac_taunter)
  else()
+diff --git a/port/common/sampler.cpp b/port/common/sampler.cpp
+index dbb7f16b..bcba6323 100644
+--- a/port/common/sampler.cpp
++++ b/port/common/sampler.cpp
+@@ -439,6 +439,290 @@ std::string stop() {
+     return out;
+ }
+ 
++#elif defined(OPENRAC_PS5)
++}  // namespace openrac::sampler
++
++// The PS5 has no per-thread timer that sends a signal, and its programs carry no names: a thread of
++// the sampler's own interrupts the noted ones once a millisecond, and the report lists places in the
++// program, which the build's symbols name afterwards.
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <cstdint>
++#include <cstdlib>
++#include <format>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <pthread.h>
++#include <signal.h>
++#include <thread>
++#include <time.h>
++#include <ucontext.h>
++#include <utility>
++#include <vector>
++
++extern "C" int sceKernelGetCurrentCpu(void);
++
++namespace openrac::sampler {
++namespace {
++constexpr std::size_t kThreads = 4;           // Threads sampled at once, at most.
++constexpr std::uint32_t kSamples = 1u << 16;  // A thread's samples kept: over a minute.
++constexpr std::int64_t kSpan = 0x20000000;    // The program lies this near to itself.
++constexpr int kStackWords = 64;               // Words of stack looked through for the caller.
++
++// One interrupted moment: where the thread was and, outside the program, what in it had called.
++struct Sample {
++    std::int32_t at = 0;
++    std::int32_t caller = 0;
++    std::uint8_t cpu = 0;
++};
++
++// One sampled thread. The handler reads `used`, `thread` and `left_out` and writes the rest.
++struct Slot {
++    std::atomic<bool> used{false};
++    pthread_t thread{};
++    const char* name = nullptr;
++    std::atomic<bool> left_out{false};
++    std::atomic<std::uint32_t> count{0};
++    std::unique_ptr<Sample[]> samples;
++};
++
++struct Sampler {
++    std::array<Slot, kThreads> slots;
++    std::atomic<bool> running{false};
++    std::atomic<unsigned> epoch{0};
++    std::mutex mutex;  // Guards start, stop and arming, never the handler.
++    std::thread ticker;
++};
++
++// Never destroyed: a late signal must find it.
++// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the free-function API
++Sampler& g_sampler = *new Sampler;
++
++// How far `address` lies from the program's reference place (note_thread).
++std::int64_t place(std::uintptr_t address) {
++    return static_cast<std::int64_t>(address)
++           - static_cast<std::int64_t>(reinterpret_cast<std::uintptr_t>(&note_thread));
++}
++
++bool in_program(std::int64_t at) {
++    return at > -kSpan && at < kSpan;
++}
++
++// Async-signal-safe: atomics, reads of the thread's own stack and a store into memory made before.
++void on_signal(int, siginfo_t*, void* context) {
++    if (!g_sampler.running.load(std::memory_order_relaxed)) {
++        return;
++    }
++
++    const pthread_t self = pthread_self();
++
++    for (Slot& slot : g_sampler.slots) {
++        if (!slot.used.load(std::memory_order_acquire) || !pthread_equal(slot.thread, self)) {
++            continue;
++        }
++
++        const std::uint32_t n = slot.count.fetch_add(1, std::memory_order_relaxed);
++
++        if (n >= kSamples || slot.left_out.load(std::memory_order_relaxed)) {
++            return;
++        }
++
++        const auto& registers = static_cast<const ucontext_t*>(context)->uc_mcontext;
++        const std::int64_t at = place(static_cast<std::uintptr_t>(registers.mc_rip));
++        Sample& sample = slot.samples[n];
++
++        sample.cpu = static_cast<std::uint8_t>(sceKernelGetCurrentCpu() + 1);
++        sample.at = in_program(at) ? static_cast<std::int32_t>(at) : INT32_MIN;
++        sample.caller = INT32_MIN;
++        const auto* stack = reinterpret_cast<const std::uintptr_t*>(
++            static_cast<std::uintptr_t>(registers.mc_rsp) & ~std::uintptr_t{7}
++        );
++
++        // System code: the first place of the program on the stack is what called it.
++        for (int k = 0; k < kStackWords && sample.at == INT32_MIN; ++k) {
++            const std::int64_t from = place(stack[k]);
++
++            if (in_program(from)) {
++                sample.caller = static_cast<std::int32_t>(from);
++                break;
++            }
++        }
++
++        return;
++    }
++}
++
++// Interrupts every noted thread once a millisecond until the sampling stops.
++void tick() {
++    const timespec millisecond{0, 1'000'000};
++
++    while (g_sampler.running.load(std::memory_order_relaxed)) {
++        for (Slot& slot : g_sampler.slots) {
++            if (slot.used.load(std::memory_order_acquire)
++                && !slot.left_out.load(std::memory_order_relaxed)) {
++                pthread_kill(slot.thread, SIGPROF);
++            }
++        }
++
++        nanosleep(&millisecond, nullptr);
++    }
++}
++
++// Appends `counts`, most first, as "place count" pairs, ten to a line.
++void list(std::string& out, const std::map<std::int32_t, std::uint32_t>& counts) {
++    std::vector<std::pair<std::int32_t, std::uint32_t>> ranked(counts.begin(), counts.end());
++
++    std::ranges::stable_sort(ranked, [](const auto& a, const auto& b) {
++        return a.second > b.second;
++    });
++
++    for (std::size_t i = 0; i < ranked.size(); ++i) {
++        const std::int64_t at = ranked[i].first;
++
++        out += std::format(
++            "{}{:x} {}{}",
++            at < 0 ? "-" : "",
++            at < 0 ? -at : at,
++            ranked[i].second,
++            i % 10 == 9 || i + 1 == ranked.size() ? "\n" : ", "
++        );
++    }
++}
++}  // namespace
++
++bool available() {
++    return true;
++}
++
++void start() {
++    const std::lock_guard lock(g_sampler.mutex);
++
++    if (g_sampler.running) {
++        return;
++    }
++
++    struct sigaction action{};
++    action.sa_sigaction = on_signal;
++    action.sa_flags = SA_SIGINFO | SA_RESTART;
++    sigemptyset(&action.sa_mask);
++
++    if (sigaction(SIGPROF, &action, nullptr) != 0) {
++        return;
++    }
++
++    for (Slot& slot : g_sampler.slots) {
++        slot.used = false;
++        slot.left_out = false;
++        slot.count = 0;
++        slot.samples = std::make_unique<Sample[]>(kSamples);
++    }
++
++    ++g_sampler.epoch;
++    g_sampler.running = true;
++    g_sampler.ticker = std::thread(tick);
++}
++
++void note_thread(const char* name) {
++    if (!g_sampler.running.load(std::memory_order_relaxed)) {
++        return;
++    }
++
++    thread_local unsigned armed = 0;
++    const unsigned epoch = g_sampler.epoch.load();
++
++    if (armed == epoch) {
++        return;
++    }
++
++    const std::lock_guard lock(g_sampler.mutex);
++
++    armed = epoch;
++
++    for (Slot& slot : g_sampler.slots) {
++        if (g_sampler.running && !slot.used) {
++            slot.thread = pthread_self();
++            slot.name = name;
++            slot.used.store(true, std::memory_order_release);
++            return;
++        }
++    }
++}
++
++void leave_out(bool out) {
++    if (!g_sampler.running.load(std::memory_order_relaxed)) {
++        return;
++    }
++
++    for (Slot& slot : g_sampler.slots) {
++        if (slot.used.load(std::memory_order_acquire) && pthread_equal(slot.thread, pthread_self())) {
++            slot.left_out.store(out, std::memory_order_relaxed);
++            return;
++        }
++    }
++}
++
++std::string stop() {
++    const std::lock_guard lock(g_sampler.mutex);
++
++    if (!g_sampler.running) {
++        return {};
++    }
++
++    g_sampler.running = false;
++    g_sampler.ticker.join();
++    std::string out = "\n## Where the threads were (each millisecond; places in the program, hex, "
++                      "from openrac::sampler::note_thread, 16 bytes apart, with their samples)\n";
++
++    for (Slot& slot : g_sampler.slots) {
++        if (!slot.used) {
++            continue;
++        }
++
++        const std::uint32_t taken = std::min(slot.count.load(), kSamples);
++        std::map<std::int32_t, std::uint32_t> places;
++        std::map<std::int32_t, std::uint32_t> callers;
++        std::array<std::uint32_t, 65> cpus{};
++        std::uint32_t outside = 0;
++
++        for (std::uint32_t i = 0; i < taken; ++i) {
++            const Sample& sample = slot.samples[i];
++
++            // One left out has no processor.
++            if (sample.cpu == 0) {
++                continue;
++            }
++
++            ++cpus[std::min<std::size_t>(sample.cpu - 1u, 64)];
++
++            if (sample.at != INT32_MIN) {
++                ++places[sample.at & ~15];
++            } else {
++                ++outside;
++                ++callers[sample.caller];
++            }
++        }
++
++        out += std::format("\n{} thread, {} samples, {} in the system; processors:", slot.name, taken, outside);
++
++        for (std::size_t c = 0; c < cpus.size(); ++c) {
++            if (cpus[c] != 0) {
++                out += std::format(" {}:{}", c, cpus[c]);
++            }
++        }
++
++        out += "\n\n```\n";
++        list(out, places);
++        out += "system code, by caller:\n";
++        list(out, callers);
++        out += "```\n";
++        slot.used = false;
++    }
++
++    return out;
++}
++
+ #else
+ 
+ bool available() {
 diff --git a/port/common/system_info.cpp b/port/common/system_info.cpp
 index d0a74f00..d6fe4d0a 100644
 --- a/port/common/system_info.cpp
@@ -551,6 +846,61 @@ index 9f7d533b..57f00a19 100644
      parts.device = taunter::make_sdl_device();
  #else
      parts.device = taunter::make_miniaudio_device(plays_to_nobody());
+diff --git a/port/game/common/settings.cpp b/port/game/common/settings.cpp
+index ed95ae21..aaae9158 100644
+--- a/port/game/common/settings.cpp
++++ b/port/game/common/settings.cpp
+@@ -137,12 +137,20 @@ constexpr PresetValues kPresets[] = {
+      true},
+ };
+ 
++// On the PS5 the blur takes 3 ms of a frame at 4K whatever the upscaling: it is the player's own
++// choice there, which picking a preset does not turn on again.
++#if defined(OPENRAC_PS5)
++constexpr bool kPresetsLeaveMotionBlur = true;
++#else
++constexpr bool kPresetsLeaveMotionBlur = false;
++#endif
++
+ // Returns whether `settings` has the preset's options other than the render scale and detail.
+ bool matches_preset_quality(const Settings& settings, const PresetValues& values) {
+     return settings.temporal_quality == values.temporal && settings.shadow_quality == values.shadows
+            && settings.shadow_filter == values.shadow_filter
+            && settings.gtao_settings.quality == values.occlusion
+-           && settings.motion_blur == values.motion_blur
++           && (kPresetsLeaveMotionBlur || settings.motion_blur == values.motion_blur)
+            && settings.texture_filter == values.textures
+            && settings.bounced_light == values.bounced_light
+            && settings.agx_preview == values.colour_correction
+@@ -209,7 +217,11 @@ void Settings::apply_enhanced_preset(EnhancedPreset preset) {
+     shadow_quality = values.shadows;
+     shadow_filter = values.shadow_filter;
+     gtao_settings.quality = values.occlusion;
+-    motion_blur = values.motion_blur;
++
++    if (!kPresetsLeaveMotionBlur) {
++        motion_blur = values.motion_blur;
++    }
++
+     texture_filter = values.textures;
+     effects_detail = values.detail;
+     bounced_light = values.bounced_light;
+diff --git a/port/game/common/settings.h b/port/game/common/settings.h
+index 227ea259..41cb483b 100644
+--- a/port/game/common/settings.h
++++ b/port/game/common/settings.h
+@@ -329,7 +329,11 @@ struct Settings {
+         return agx_exposure + (agx_brightness - .5f) * 1.6f;
+     }
+ 
++#if defined(OPENRAC_PS5)
++    bool motion_blur = false;  // Motion relative to the tracking focus.
++#else
+     bool motion_blur = true;  // Motion relative to the tracking focus.
++#endif
+     // Motion blur's tuning.
+     renderer::MotionBlurSettings motion_blur_settings;
+     float lily_momentum = .25f;  // Tilt response time in seconds; zero follows waves immediately.
 diff --git a/port/game/rac4-ntsc/asm_interface.json b/port/game/rac4-ntsc/asm_interface.json
 new file mode 100644
 index 00000000..f635d0bd
