@@ -1,2 +1,2 @@
-- Ratchet & Clank, enhanced graphics: the Gadgetron vendor has the same light with its shop open as before and after, so its frames keep their colour and brightness.
-- Every game: the freeze of a few seconds the first time a shop opened is fixed. A shader made during the loading screen was never found by the draw that needed it, which made it again in the middle of play.
+- Every game, enhanced graphics: arriving at a planet is smoother. Its baked light is ready before the planet is shown, where it used to come a few frames later with a stop of half a second and a change of light.
+- Every game: the shaders of a planet's first picture are made before it is shown, also when the screen is still black after the loading.

@@ -1199,6 +1199,37 @@ index 2a1e32a3c..7d03d360d 100644
 +}
 +
  }  // namespace openrac::frontend
+diff --git a/port/game/common/frontend/prepare_draws.cpp b/port/game/common/frontend/prepare_draws.cpp
+index 0b84d03e1..4e18f9934 100644
+--- a/port/game/common/frontend/prepare_draws.cpp
++++ b/port/game/common/frontend/prepare_draws.cpp
+@@ -312,6 +312,7 @@ void prepare_draws() {
+ 
+     wait.finish();
+     g->pictures_ready.reset();
++    g->empty_pictures = 0;
+ 
+     // The visible menu frames exercise first draws without rendering three extra copies.
+     if (g->preparing_menu && enhanced()) {
+@@ -369,6 +370,18 @@ void prepare_picture() {
+         };
+ 
+         draw_unseen();
++
++        // A tick may have a camera and layers, and yet show nothing (the black before a planet
++        // appears): it makes nothing ready, and the first picture with a world was the one that
++        // stopped. The next tick tries again, for five seconds at most.
++        constexpr int kMostEmpty = 300;
++
++        if (i == 0 && g->render.renderer && g->render.renderer->last_stats().draw_calls == 0
++            && ++g->empty_pictures < kMostEmpty) {
++            wait.finish();
++            return;
++        }
++
+         wait.finish_draws(share(i), share(i + 1));
+     }
+ 
 diff --git a/port/game/common/frontend/scene_frame.cpp b/port/game/common/frontend/scene_frame.cpp
 index 619398b97..02055db61 100644
 --- a/port/game/common/frontend/scene_frame.cpp
@@ -1244,7 +1275,7 @@ index 800efefb3..55a95b747 100644
      // A split screen's world is its players' pictures. Those the 2D path draws at their place are not
      // on the frame yet, so all of them are put on the copy: without them it is the clear colour alone.
 diff --git a/port/game/common/frontend/state.h b/port/game/common/frontend/state.h
-index 058fc7c10..35ae26be3 100644
+index 058fc7c10..64578e235 100644
 --- a/port/game/common/frontend/state.h
 +++ b/port/game/common/frontend/state.h
 @@ -326,6 +326,23 @@ struct DecodedDisplayList {
@@ -1280,7 +1311,16 @@ index 058fc7c10..35ae26be3 100644
      int level = -1;      // Pins the interpretation to the loaded level's immutable models.
      double seconds = 0;  // CPU capture wall time, measured before the graphics handoff.
  };
-@@ -888,7 +907,17 @@ void sky_sprite_quads(const host::GameState& state);
+@@ -539,6 +558,8 @@ struct State {
+     int loaded = -2;  // the level whose geometry is uploaded; -2 none
+     // The level whose Enhanced pictures have all their shaders (frontend/prepare_draws.cpp).
+     std::optional<int> pictures_ready;
++    // The ticks in a row whose unseen picture came out empty (prepare_picture).
++    int empty_pictures = 0;
+     // The window thread polls the menu's outstanding driver work once per tick.
+     bool preparing_menu = false;
+     // The next window frame's number.
+@@ -888,7 +909,17 @@ void sky_sprite_quads(const host::GameState& state);
  
  // The particles the game drew since the last frame, as effect quads back to front, seen from
  // `state`'s camera; their textures read from `ram` (frontend/world.cpp).
@@ -1299,6 +1339,46 @@ index 058fc7c10..35ae26be3 100644
  
  // Whether the frame cap lets a frame start now (frontend/interpolation.cpp).
  bool frame_due(std::chrono::steady_clock::time_point now);
+diff --git a/port/game/common/frontend/world.cpp b/port/game/common/frontend/world.cpp
+index 820e0ac18..1fa0d7952 100644
+--- a/port/game/common/frontend/world.cpp
++++ b/port/game/common/frontend/world.cpp
+@@ -1167,6 +1167,35 @@ void use_level(int number) {
+     });
+     require_hud(hud_ready, error);
+ 
++    // The level's baked light, read meanwhile, goes up now: a few pictures later it came with a
++    // stop of half a second, and changed the light the player already saw. The menus' world keeps
++    // taking input, and has it whenever it is ready.
++    if (enhanced_graphics_available() && settings::get().enhanced_graphics && !g->backdrop.drawing
++        && !g->render.profile->level_is_menus(g->loaded)) {
++        constexpr double kLongest = 4.0;  // Seconds; a longer read comes in play, as before.
++        const auto lighting_started = std::chrono::steady_clock::now();
++
++        crash::level_breadcrumb("level lighting", wanted);
++        run_graphics([&] {
++            const bool had_probes = g->render.scene.probe_data_available();
++
++            g->render.scene.finish_loading_lighting(kLongest);
++
++            // As select_probes does for one that comes in play.
++            if (!had_probes && g->render.scene.probe_data_available()) {
++                configure_level_shadows(g->render, wanted);
++            }
++        });
++        log::info(
++            "level {}: lighting ready after {:.0f} ms more",
++            wanted,
++            std::chrono::duration<double, std::milli>(
++                std::chrono::steady_clock::now() - lighting_started
++            )
++                .count()
++        );
++    }
++
+     // Build shader work now, behind the loading screen (docs/port/RENDER_PERF.md).
+     crash::level_breadcrumb("level pipelines", wanted);
+     prepare_draws();
 diff --git a/port/game/common/menu_catalog.cpp b/port/game/common/menu_catalog.cpp
 index f05232a72..28d25399f 100644
 --- a/port/game/common/menu_catalog.cpp
@@ -3304,6 +3384,150 @@ index 97a3a3621..104e2c096 100644
  int highest_level(std::string_view game);
  
  // The lighting inputs a bake is made for; the runtime checks a bake against them.
+diff --git a/port/polaris/enhanced/viewer/area_light_overlay.cpp b/port/polaris/enhanced/viewer/area_light_overlay.cpp
+index 1eb702d32..1fa1d0a91 100644
+--- a/port/polaris/enhanced/viewer/area_light_overlay.cpp
++++ b/port/polaris/enhanced/viewer/area_light_overlay.cpp
+@@ -175,15 +175,31 @@ AreaLightOverlay::~AreaLightOverlay() {
+ }
+ 
+ Result<std::size_t> AreaLightOverlay::load(const std::filesystem::path& path) {
++    return take(read(path));
++}
++
++Result<std::size_t> AreaLightOverlay::take(Result<std::vector<AreaLightVertex>> vertices) {
+     release();
+ 
++    // A bad report is passed on.
++    if (!vertices) {
++        return unexpected(vertices.error());
++    }
++
++    const std::size_t count = vertices->size() / kVerticesPerLight;
++
++    m_lines.set_vertices(std::move(*vertices));
++    return count;
++}
++
++Result<std::vector<AreaLightVertex>> AreaLightOverlay::read(const std::filesystem::path& path) {
+     // Old bakes have no debug report and retain their ordinary lighting.
+     try {
+         std::error_code error;
+ 
+         // A missing report draws nothing.
+         if (!std::filesystem::exists(path, error) && !error) {
+-            return std::size_t{0};
++            return std::vector<AreaLightVertex>{};
+         }
+ 
+         const auto size = std::filesystem::file_size(path, error);
+@@ -201,17 +217,7 @@ Result<std::size_t> AreaLightOverlay::load(const std::filesystem::path& path) {
+             return unexpected(Error{"cannot read area light report"});
+         }
+ 
+-        auto vertices = area_light_debug_vertices(text);
+-
+-        // A bad report is passed on.
+-        if (!vertices) {
+-            return unexpected(vertices.error());
+-        }
+-
+-        const std::size_t count = vertices->size() / kVerticesPerLight;
+-
+-        m_lines.set_vertices(std::move(*vertices));
+-        return count;
++        return area_light_debug_vertices(text);
+     } catch (const std::exception& error) {
+         return unexpected(Error{error.what()});
+     }
+diff --git a/port/polaris/enhanced/viewer/area_light_overlay.h b/port/polaris/enhanced/viewer/area_light_overlay.h
+index d3289d424..0c5daadd3 100644
+--- a/port/polaris/enhanced/viewer/area_light_overlay.h
++++ b/port/polaris/enhanced/viewer/area_light_overlay.h
+@@ -42,6 +42,13 @@ public:
+ 
+     // Loads the companion bake report; a missing report means no markers, not an invalid bake.
+     [[nodiscard]] Result<std::size_t> load(const std::filesystem::path& path);
++    // Returns the markers of the report at `path` (none for a missing one), or why it is refused.
++    // Any thread: it touches no overlay.
++    [[nodiscard]] static Result<std::vector<AreaLightVertex>> read(
++        const std::filesystem::path& path
++    );
++    // Takes what read() returned. Returns the number of lights, or why it failed.
++    [[nodiscard]] Result<std::size_t> take(Result<std::vector<AreaLightVertex>> vertices);
+     // Draws opaque visible edges and faint hidden edges without writing scene depth.
+     [[nodiscard]] bool draw(
+         const renderer::FrameInput& input, renderer::RenderState& state, std::string& error
+diff --git a/port/polaris/enhanced/viewer/medial_axis_overlay.cpp b/port/polaris/enhanced/viewer/medial_axis_overlay.cpp
+index e6c214fbc..f58359fdd 100644
+--- a/port/polaris/enhanced/viewer/medial_axis_overlay.cpp
++++ b/port/polaris/enhanced/viewer/medial_axis_overlay.cpp
+@@ -171,13 +171,29 @@ Result<std::vector<DebugLineVertex>> medial_axis_debug_vertices(std::string_view
+ }
+ 
+ Result<std::size_t> MedialAxisOverlay::load(const std::filesystem::path& path) {
++    return take(read(path));
++}
++
++Result<std::size_t> MedialAxisOverlay::take(Result<std::vector<DebugLineVertex>> vertices) {
+     release();
+ 
++    // A bad report is passed on.
++    if (!vertices) {
++        return unexpected(vertices.error());
++    }
++
++    const auto count = vertices->size() / 2;
++
++    m_lines.set_vertices(std::move(*vertices));
++    return count;
++}
++
++Result<std::vector<DebugLineVertex>> MedialAxisOverlay::read(const std::filesystem::path& path) {
+     // File errors are returned as a report error.
+     try {
+         // A missing report draws nothing.
+         if (!std::filesystem::exists(path)) {
+-            return std::size_t{0};
++            return std::vector<DebugLineVertex>{};
+         }
+ 
+         const auto bytes = std::filesystem::file_size(path);
+@@ -195,17 +211,7 @@ Result<std::size_t> MedialAxisOverlay::load(const std::filesystem::path& path) {
+             return unexpected(Error{"cannot read medial axis report"});
+         }
+ 
+-        auto vertices = medial_axis_debug_vertices(text);
+-
+-        // A bad report is passed on.
+-        if (!vertices) {
+-            return unexpected(vertices.error());
+-        }
+-
+-        const auto count = vertices->size() / 2;
+-
+-        m_lines.set_vertices(std::move(*vertices));
+-        return count;
++        return medial_axis_debug_vertices(text);
+     } catch (const std::exception& error) {
+         return unexpected(Error{error.what()});
+     }
+diff --git a/port/polaris/enhanced/viewer/medial_axis_overlay.h b/port/polaris/enhanced/viewer/medial_axis_overlay.h
+index 65f0f75f1..fbd10ed5d 100644
+--- a/port/polaris/enhanced/viewer/medial_axis_overlay.h
++++ b/port/polaris/enhanced/viewer/medial_axis_overlay.h
+@@ -18,6 +18,11 @@ class MedialAxisOverlay {
+ public:
+     // Loads the report at `path`. Returns the number of line vertices, or why it failed.
+     Result<std::size_t> load(const std::filesystem::path& path);
++    // Returns the line vertices of the report at `path` (none for a missing one), or why it is
++    // refused. Any thread: it touches no overlay.
++    static Result<std::vector<DebugLineVertex>> read(const std::filesystem::path& path);
++    // Takes what read() returned. Returns the number of line vertices, or why it failed.
++    Result<std::size_t> take(Result<std::vector<DebugLineVertex>> vertices);
+     // Draws the lines. False with `error` set when it fails.
+     bool draw(const renderer::FrameInput& input, renderer::RenderState& state, std::string& error);
+     // Frees the lines.
 diff --git a/port/polaris/enhanced/viewer/probe_lighting.cpp b/port/polaris/enhanced/viewer/probe_lighting.cpp
 index d412166e0..2c9aa47c7 100644
 --- a/port/polaris/enhanced/viewer/probe_lighting.cpp
@@ -3318,10 +3542,31 @@ index d412166e0..2c9aa47c7 100644
      const bool relight_terrain = terrain && active() && m_grid.game_version.starts_with("rac2-");
  
 diff --git a/port/polaris/enhanced/viewer/probe_lighting.h b/port/polaris/enhanced/viewer/probe_lighting.h
-index 41f886911..13abbaa0e 100644
+index 41f886911..63771daf7 100644
 --- a/port/polaris/enhanced/viewer/probe_lighting.h
 +++ b/port/polaris/enhanced/viewer/probe_lighting.h
-@@ -163,6 +163,8 @@ public:
+@@ -64,6 +64,9 @@ struct ProbeBakeRead {
+     lighting::ProbeBricks bricks;                        // Optional lookup over the final atlas.
+     std::optional<lighting::ProbeVolume> free_captures;  // Dedicated atlas for free-only lookup.
+     std::optional<std::uint64_t> environment_gi_hash;    // GI hash the reflections must match.
++    // The debug views' lines, read here as their reports are long to parse.
++    Result<std::vector<DebugLineVertex>> medial_axis = std::vector<DebugLineVertex>{};
++    Result<std::vector<AreaLightVertex>> area_lights = std::vector<AreaLightVertex>{};
+     double seconds = 0;                                  // How long the read took.
+     std::string error;  // Why the bake was refused; nothing else is set then.
+ };
+@@ -97,6 +100,10 @@ public:
+     // update after it is ready.
+     void load(const scene::LevelData& level);
+ 
++    // Publishes the bake being read in the background, waiting for it at most `seconds`: at a
++    // level's load, so that its upload and the change of light it brings are not seen in play.
++    void finish_loading(double seconds);
++
+     // Whether a bake is still being read in the background.
+     bool loading() const { return m_pending_read.valid(); }
+ 
+@@ -163,6 +170,8 @@ public:
      std::optional<lighting::Float3> runtime_sunlight_direction;
      std::optional<lighting::Float3> runtime_sunlight_colour;  // Sun colour set at run time.
      bool enabled = true;                                      // False to turn probe lighting off.
@@ -3330,8 +3575,92 @@ index 41f886911..13abbaa0e 100644
      float gi_multiplier = 1.0f;                               // Scale on the probe light.
      bool reflections = true;                                  // False to leave the captures out.
      float normal_bias = 0.5f;               // Offsets along the normal and towards the eye.
+@@ -228,7 +237,7 @@ private:
+         const lighting::ProbeBricks* bricks = nullptr
+     );
+     // Loads the optional medial axis and area light reports beside the bake at `path`.
+-    void load_overlays(const std::string& path);
++    void load_overlays(ProbeBakeRead& read);
+     // Packs the look `regions` into the uniform array.
+     void read_look_regions(const std::vector<ProbeLookRegion>& regions);
+     // Applies the starting view and sphere settings of OPENRAC_PROBE_VIEW, OPENRAC_PROBE_BACKLIGHT
+diff --git a/port/polaris/enhanced/viewer/probe_lighting_load.cpp b/port/polaris/enhanced/viewer/probe_lighting_load.cpp
+index 8fb351860..30c885623 100644
+--- a/port/polaris/enhanced/viewer/probe_lighting_load.cpp
++++ b/port/polaris/enhanced/viewer/probe_lighting_load.cpp
+@@ -423,6 +423,12 @@ ProbeBakeRead read_bake(
+         }
+     }
+ 
++    // Optional markers beside the bake.
++    if (!cancelled.load(std::memory_order_relaxed)) {
++        read.medial_axis = MedialAxisOverlay::read(directory / "medial-axis.json");
++        read.area_lights = AreaLightOverlay::read(directory / "interior-lights-report.json");
++    }
++
+     read.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+ 
+     return read;
+@@ -544,6 +550,17 @@ void ProbeLighting::poll_load() {
+     }
+ }
+ 
++void ProbeLighting::finish_loading(double seconds) {
++    // Nothing is being read.
++    if (!m_pending_read.valid()) {
++        return;
++    }
++
++    // One not ready in time is published by a later update().
++    m_pending_read.wait_for(std::chrono::duration<double>(seconds));
++    poll_load();
++}
++
+ void ProbeLighting::cancel_load() {
+     // Ask a running background read to stop.
+     if (m_cancel_read) {
+@@ -569,7 +586,6 @@ void ProbeLighting::finish_load(ProbeBakeRead read) {
+     const auto start = std::chrono::steady_clock::now();
+     const auto& expected = read.expected;
+     const auto& volume = read.volume;
+-    const auto& path = read.path;
+ 
+     upload_read(read);
+ 
+@@ -579,7 +595,7 @@ void ProbeLighting::finish_load(ProbeBakeRead read) {
+ 
+     m_sunlight_scale = expected.bake.sunlight_scale;
+     m_directional_light_gains = read.directional_light_gains;
+-    load_overlays(path);
++    load_overlays(read);
+     m_sunlight_direction = expected.bake.sunlight_direction;
+ 
+     // Report overrides after verification so a stale bake cannot claim the new direction.
+@@ -620,19 +636,16 @@ void ProbeLighting::finish_load(ProbeBakeRead read) {
+     );
+ }
+ 
+-void ProbeLighting::load_overlays(const std::string& path) {
++void ProbeLighting::load_overlays(ProbeBakeRead& read) {
+     // Optional markers are loaded only after the corresponding probe bake passed validation.
+-    const auto medial =
+-        m_medial_axis.load(std::filesystem::path(path).parent_path() / "medial-axis.json");
++    const auto medial = m_medial_axis.take(std::move(read.medial_axis));
+ 
+     // The medial axis overlay is optional.
+     if (!medial) {
+         log::warn("medial axis overlay unavailable: {}", medial.error().message);
+     }
+ 
+-    const auto markers = m_area_lights.load(
+-        std::filesystem::path(path).parent_path() / "interior-lights-report.json"
+-    );
++    const auto markers = m_area_lights.take(std::move(read.area_lights));
+ 
+     // The area light overlay is optional.
+     if (!markers) {
 diff --git a/port/polaris/enhanced/viewer/scene_lighting.cpp b/port/polaris/enhanced/viewer/scene_lighting.cpp
-index 8dd9aa2c6..908d0cd74 100644
+index 8dd9aa2c6..34f398529 100644
 --- a/port/polaris/enhanced/viewer/scene_lighting.cpp
 +++ b/port/polaris/enhanced/viewer/scene_lighting.cpp
 @@ -85,6 +85,10 @@ std::optional<shader_sources::Options> game_light_options() {
@@ -3356,8 +3685,19 @@ index 8dd9aa2c6..908d0cd74 100644
  void SceneLighting::set_sunlight_direction(std::optional<renderer::Vec3> direction) {
      m_probes.runtime_sunlight_direction = direction;
  }
+@@ -629,6 +637,10 @@ void SceneLighting::update_lighting() {
+     m_probes.update();
+ }
+ 
++void SceneLighting::finish_loading(double seconds) {
++    m_probes.finish_loading(seconds);
++}
++
+ void SceneLighting::draw_spheres(
+     const renderer::FrameInput& input,
+     renderer::RenderState& state,
 diff --git a/port/polaris/enhanced/viewer/scene_lighting.h b/port/polaris/enhanced/viewer/scene_lighting.h
-index daace024c..d7c7d70ed 100644
+index daace024c..7471f152a 100644
 --- a/port/polaris/enhanced/viewer/scene_lighting.h
 +++ b/port/polaris/enhanced/viewer/scene_lighting.h
 @@ -55,6 +55,7 @@ public:
@@ -3376,6 +3716,14 @@ index daace024c..d7c7d70ed 100644
      void set_material_overrides(bool enabled) override;
      void set_reflection_probes(bool enabled) override;
      void set_bias(float normal, float view) override;
+@@ -161,6 +163,7 @@ public:
+         unsigned depth, const renderer::Camera& camera, int width, int height
+     ) override;
+     void update_lighting() override;
++    void finish_loading(double seconds) override;
+ 
+     void draw_spheres(
+         const renderer::FrameInput& input,
 diff --git a/port/polaris/enhanced/viewer/shader_sources.cpp b/port/polaris/enhanced/viewer/shader_sources.cpp
 index 9903cd959..7b027e70b 100644
 --- a/port/polaris/enhanced/viewer/shader_sources.cpp
@@ -3649,7 +3997,7 @@ index 623660b36..c20956baf 100644
  
  // One group drawn in a step: its instances and the run of primitives being joined.
 diff --git a/port/polaris/features/scene/level_lighting.h b/port/polaris/features/scene/level_lighting.h
-index 5b4b771d1..004292e58 100644
+index 5b4b771d1..0b1a8e78c 100644
 --- a/port/polaris/features/scene/level_lighting.h
 +++ b/port/polaris/features/scene/level_lighting.h
 @@ -44,6 +44,10 @@ public:
@@ -3673,8 +4021,18 @@ index 5b4b771d1..004292e58 100644
  
      // Switches authored appearance independently of probe availability.
      virtual void set_material_overrides(bool enabled) = 0;
+@@ -257,6 +264,9 @@ public:
+     // Publishes completed background lighting loads.
+     virtual void update_lighting() = 0;
+ 
++    // Publishes the background lighting load under way, waiting for it at most `seconds`.
++    virtual void finish_loading(double seconds) = 0;
++
+     // ---- Drawing ----
+ 
+     // Draws placement overlays using the snapshot player position when available.
 diff --git a/port/polaris/features/scene/level_renderer.h b/port/polaris/features/scene/level_renderer.h
-index a9889ea40..28c33a059 100644
+index a9889ea40..c226dd640 100644
 --- a/port/polaris/features/scene/level_renderer.h
 +++ b/port/polaris/features/scene/level_renderer.h
 @@ -319,6 +319,14 @@ public:
@@ -3692,6 +4050,20 @@ index a9889ea40..28c33a059 100644
      // The settings sweep's experiments (debug/capture.cpp): the blended passes of every layer
      // (static translucent texels, the mobys' translucent pass) left out, drawn without probe
      // light, or drawn with the full (not the cheaper) probe light.
+@@ -389,6 +397,13 @@ public:
+         }
+     }
+ 
++    // Publishes the background lighting load under way, waiting for it at most `seconds`.
++    void finish_loading_lighting(double seconds) {
++        if (m_lighting) {
++            m_lighting->finish_loading(seconds);
++        }
++    }
++
+     // Publishes completed background lighting loads.
+     void update_lighting() {
+         if (m_lighting) {
 diff --git a/port/polaris/features/scene/level_upload.cpp b/port/polaris/features/scene/level_upload.cpp
 index 1d1c04496..27d9424ae 100644
 --- a/port/polaris/features/scene/level_upload.cpp
