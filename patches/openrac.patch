@@ -92,6 +92,410 @@ index 38f0e6c7..195f14c4 100644
      // The sound's device there (taunter/output/device_sdl.cpp).
      subsystems |= platform::kAudio;
  #endif
+diff --git a/port/game/common/frontend/frame.cpp b/port/game/common/frontend/frame.cpp
+index 7b5cda12..36cfc77c 100644
+--- a/port/game/common/frontend/frame.cpp
++++ b/port/game/common/frontend/frame.cpp
+@@ -35,6 +35,7 @@
+ #include "game/common/frontend/frame_internal.h"
+ #include "game/common/frontend/input_latency.h"
+ #include "game/common/frontend/menu_layers.h"
++#include "game/common/frontend/motion_log.h"
+ #include "game/common/frontend/pacing.h"
+ #include "game/common/frontend/ram_words.h"
+ #include "game/common/frontend/state.h"
+@@ -361,6 +362,11 @@ void energy_callback_quads() {
+ void keep_effect_corners(Kept& k) {
+     k.prev_effect_corners.clear();
+ 
++    // Only a frame between ticks reads them (scene_effects.cpp), or the motion log.
++    if (!interpolating() && !motion_log_on()) {
++        return;
++    }
++
+     if (g->render.profile->interpolates_effect_quads() && k.adjacent) {
+         // Each kept quad with an id gives its corners.
+         for (const renderer::EffectQuad& e : k.effects) {
+@@ -385,8 +391,9 @@ void keep_shaped_places(Kept& k, bool adjacent) {
+         k.prev_shaped_places.clear();
+     }
+ 
+-    // Nothing asks for them where effect quads stay at their tick.
+-    if (!g->render.profile->interpolates_effect_quads()) {
++    // Nothing asks for them where effect quads stay at their tick, or no frame falls between ticks.
++    if (!g->render.profile->interpolates_effect_quads()
++        || (!interpolating() && !motion_log_on())) {
+         return;
+     }
+ 
+@@ -400,14 +407,18 @@ void keep_shaped_places(Kept& k, bool adjacent) {
+ }
+ 
+ // Keeps the world effects, the sky and the particles the game drew this tick, and
+-// clears what was gathered.
+-void keep_effects(std::span<const std::uint8_t> ram, const host::GameState& state) {
++// clears what was gathered. `particles`: those built ahead of the tick, if any.
++void keep_effects(
++    std::span<const std::uint8_t> ram,
++    const host::GameState& state,
++    std::optional<ParticleItems> particles
++) {
+     const profiling::Zone trace("Capture effects");
+ 
+     Kept& k = *g->kept;
+ 
+     sky_sprite_quads(state);
+-    particle_quads(ram, state);
++    particle_quads(ram, state, std::move(particles));
+     energy_callback_quads();
+     keep_effect_corners(k);
+     k.effects = std::move(g->effects);
+@@ -793,7 +804,11 @@ bool finish_tick(const TickRead& tick, std::optional<stats::Scope>& scene) {
+     choose_repeat_frame(tick.level, *tick.debug);
+     {
+         const stats::Scope part("effects read");
+-        keep_effects(tick.ram, tick.state);
++        keep_effects(
++            tick.ram,
++            tick.state,
++            tick.prepared ? std::exchange(tick.prepared->particles, std::nullopt) : std::nullopt
++        );
+     }
+     report_tick(tick.ram, tick.level);
+     scene.reset();
+@@ -901,6 +916,8 @@ void prepare_scene(
+              .debug = debug}
+         );
+     }
++
++    prepared.particles = prepare_particles(ram, prepared.state);
+ }
+ 
+ }  // namespace
+diff --git a/port/game/common/frontend/particles.cpp b/port/game/common/frontend/particles.cpp
+index 2a1e32a3..7d03d360 100644
+--- a/port/game/common/frontend/particles.cpp
++++ b/port/game/common/frontend/particles.cpp
+@@ -9,6 +9,7 @@
+ #include <cstdint>
+ #include <cstring>
+ #include <format>
++#include <numeric>
+ #include <optional>
+ #include <span>
+ #include <string>
+@@ -738,12 +739,6 @@ void set_particle_st(renderer::EffectQuad& q) {
+     std::memcpy(q.st, st, sizeof(st));
+ }
+ 
+-// A particle quad to draw and the depth it is sorted by.
+-struct ParticleItem {
+-    float depth;                // Its depth along the view.
+-    renderer::EffectQuad quad;  // The quad.
+-};
+-
+ // Notes particle records as drawn or left out, for OPENRAC_DRAW_COVERAGE, naming each type's
+ // update once a frame. Does nothing unless coverage is recorded.
+ class ParticleCoverage {
+@@ -933,7 +928,7 @@ std::optional<ParticleItem> line_particle(
+     q.rigid = false;
+     q.untextured = true;
+ 
+-    return ParticleItem{za, q};
++    return ParticleItem{.depth = za, .quad = q};
+ }
+ 
+ // Sets `q`'s corners as sprite record `r` (kind 0) faces `state`'s camera at depth `z`, its
+@@ -1059,19 +1054,16 @@ bool shape_particle(
+     return ribbon_corners(q, r, state, fade);
+ }
+ 
+-// The frame's particles as effect quads, built one particle at a time (particle_quads): the
+-// textures they resolve, the looks they take, and the items in the order they came.
++// The frame's particles as effect quads, built one particle at a time (build_particles): the
++// looks they take, and the items in the order they came. Their textures come later (place_particles).
+ class ParticleQuads {
+ public:
+-    // Starts the frame's build over `ram` seen from `state`; `reuse_textures` resolves each
+-    // texture once through a cache.
+-    ParticleQuads(
+-        std::span<const std::uint8_t> ram, const host::GameState& state, bool reuse_textures
+-    )
+-        : m_ram(ram),
+-          m_tick(state),
+-          m_reuse_textures(reuse_textures),
+-          m_coverage(ram) {}
++    // Starts the frame's build over `ram` seen from `state`, for up to `count` particles.
++    ParticleQuads(std::span<const std::uint8_t> ram, const host::GameState& state, std::size_t count)
++        : m_tick(state), m_coverage(ram) {
++        m_built.items.reserve(count);
++        m_built.particles = count;
++    }
+ 
+     // Adds particle `p` as a quad, or notes why it is left out.
+     void add(const State::Particle& p) {
+@@ -1092,7 +1084,7 @@ public:
+             // A line with no width adds nothing.
+             if (auto item = line_particle(p, state, m_coverage)) {
+                 item->quad.view = p.view;
+-                m_items.push_back(*item);
++                m_built.items.push_back(*item);
+             }
+ 
+             return;
+@@ -1114,11 +1106,6 @@ public:
+             return;
+         }
+ 
+-        // Key 0: the texture is not in memory, so the particle is not drawn.
+-        if (!texture(q, p)) {
+-            return;
+-        }
+-
+         q.state = particle_state(r[3]);  // byte 3 is the blend (assumed)
+         q.id = p.id;
+         q.view = p.view;
+@@ -1131,57 +1118,96 @@ public:
+             energy::apply(q, *look, kind != 3);
+         }
+ 
+-        m_items.push_back({depth.z, q});
++        m_built.items.push_back(
++            {.depth = depth.z,
++             .pixels = p.pixels,
++             .clut = p.clut,
++             .log2_side = p.log2_side,
++             .quad = q}
++        );
+     }
+ 
+-    // Reports the texture counts and adds the quads to the frame's effects, back to front.
+-    void finish() {
+-        stats::gauge("particle texture resolves", double(m_texture_resolves));
+-        stats::gauge("particle texture reuse", m_reuse_textures ? 1 : 0);
+-        // Back to front, as the game draws them.
++    // Returns the quads with their order back to front, as the game draws them.
++    ParticleItems finish() {
++        m_built.order.resize(m_built.items.size());
++        std::iota(m_built.order.begin(), m_built.order.end(), 0u);
++        // The places are sorted, not the quads, which are large.
+         std::stable_sort(
+-            m_items.begin(), m_items.end(), [](const ParticleItem& a, const ParticleItem& b) {
+-                return a.depth > b.depth;
++            m_built.order.begin(),
++            m_built.order.end(),
++            [this](std::uint32_t a, std::uint32_t b) {
++                return m_built.items[a].depth > m_built.items[b].depth;
+             }
+         );
+ 
+-        // The sorted quads join the frame's effects.
+-        for (const ParticleItem& it : m_items) {
+-            g->effects.push_back(it.quad);
+-        }
++        return std::move(m_built);
+     }
+ 
+ private:
+-    // Sets `q`'s texture to particle `p`'s. False when the texture is not in memory (key 0).
+-    bool texture(renderer::EffectQuad& q, const State::Particle& p) {
+-        // Makes or finds the texture of texels `pixels` and CLUT `palette`, counting each call.
+-        const auto resolve_texture = [&](std::uint32_t pixels, std::uint32_t palette) {
+-            ++m_texture_resolves;
+-            return particle_texture(m_ram, pixels, palette, m_texture_side);
+-        };
++    const host::GameState& m_tick;  // The tick's state; the caller's, for the frame.
++    ParticleLooks m_looks;          // The energy looks particles take.
++    ParticleCoverage m_coverage;    // The coverage notes.
++    ParticleItems m_built;          // The quads to draw.
++};
+ 
+-        // Its texture: 32 x 32 PSMT8 with a 256-colour CSM1 palette, decoded here and kept in the pool
+-        // at a key of its own (particle_texture).
+-        m_texture_side = p.log2_side;
+-        q.key = m_reuse_textures ? m_texture_cache.resolve(p.pixels, p.clut, resolve_texture)
+-                                 : resolve_texture(p.pixels, p.clut);
++// Builds the quads of the particles the game drew this frame.
++ParticleItems build_particles(std::span<const std::uint8_t> ram, const host::GameState& state) {
++    ParticleQuads quads(ram, state, g->particles.size());
+ 
+-        // Key 0: the texture is not in memory.
+-        return q.key != 0;
++    // Each particle the game drew this frame becomes a quad, or is noted as left out.
++    for (const State::Particle& p : g->particles) {
++        quads.add(p);
+     }
+ 
+-    std::span<const std::uint8_t> m_ram;  // The game's memory; the caller's, for the frame.
+-    const host::GameState& m_tick;        // The tick's state; the caller's, for the frame.
+-    bool m_reuse_textures = false;        // True when textures resolve through m_texture_cache.
++    return quads.finish();
++}
++
++// Finds the quads' textures and adds them to the frame's effects, back to front; `reuse_textures`
++// resolves each texture once through a cache.
++void place_particles(
++    std::span<const std::uint8_t> ram, const ParticleItems& built, bool reuse_textures
++) {
+     // RAM cannot change during extraction. Resolve each visible address pair once,
+     // retaining the content cache in particle_texture across passes/animation.
+-    game::ParticleTextureCache m_texture_cache;
+-    std::uint64_t m_texture_resolves = 0;  // Textures resolved this frame.
+-    int m_texture_side = 0;                // log2, of the particle being resolved
+-    ParticleLooks m_looks;                 // The energy looks particles take.
+-    ParticleCoverage m_coverage;           // The coverage notes.
+-    std::vector<ParticleItem> m_items;     // The quads to draw, in the order they came.
+-};
++    game::ParticleTextureCache cache;
++    std::uint64_t resolves = 0;  // Textures resolved this frame.
++    int side = 0;                // log2, of the particle being resolved
++
++    // Makes or finds the texture of texels `pixels` and CLUT `palette`, counting each call.
++    const auto resolve_texture = [&](std::uint32_t pixels, std::uint32_t palette) {
++        ++resolves;
++        return particle_texture(ram, pixels, palette, side);
++    };
++
++    g->effects.reserve(g->effects.size() + built.items.size());
++
++    // The sorted quads join the frame's effects.
++    for (const std::uint32_t index : built.order) {
++        const ParticleItem& item = built.items[index];
++
++        // A line has no texture.
++        if (item.quad.untextured) {
++            g->effects.push_back(item.quad);
++            continue;
++        }
++
++        // Its texture: 32 x 32 PSMT8 with a 256-colour CSM1 palette, decoded here and kept in the
++        // pool at a key of its own (particle_texture).
++        side = item.log2_side;
++        const std::uint32_t key = reuse_textures
++                                      ? cache.resolve(item.pixels, item.clut, resolve_texture)
++                                      : resolve_texture(item.pixels, item.clut);
++
++        // Key 0: the texture is not in memory, so the particle is not drawn.
++        if (key != 0) {
++            g->effects.push_back(item.quad);
++            g->effects.back().key = key;
++        }
++    }
++
++    stats::gauge("particle texture resolves", double(resolves));
++    stats::gauge("particle texture reuse", reuse_textures ? 1 : 0);
++}
+ 
+ }  // namespace
+ 
+@@ -1192,7 +1218,11 @@ private:
+ // game does on screen), turned by its rotation byte; a flat quad lies in the world's XY plane; a
+ // ribbon joins its two ends across the view; a line (kind 2) is an untextured one-pixel strip
+ // between its two ends, drawn with the colours of its records.
+-void particle_quads(std::span<const std::uint8_t> ram, const host::GameState& state) {
++void particle_quads(
++    std::span<const std::uint8_t> ram,
++    const host::GameState& state,
++    std::optional<ParticleItems> prepared
++) {
+     // A stats switch, read once: hash every particle's texture, the reference for the reuse.
+     static const bool& texture_reference = stats::probe(
+         "OPENRAC_VK_PARTICLE_TEXTURE_REUSE_OFF",
+@@ -1211,16 +1241,32 @@ void particle_quads(std::span<const std::uint8_t> ram, const host::GameState& st
+         forget_arrived(g->particle_waits, g->particle_textures);
+     }
+ 
+-    ParticleQuads quads(ram, state, reuse_textures);
+-
+-    // Each particle the game drew this frame becomes a quad, or is noted as left out.
+-    for (const State::Particle& p : g->particles) {
+-        quads.add(p);
++    // Quads built ahead stand for the particles they were built from, and for no recording of them.
++    if (prepared && (prepared->particles != g->particles.size() || effects_dump::armed()
++                     || draw_coverage::armed())) {
++        prepared.reset();
+     }
+ 
+-    quads.finish();
++    stats::gauge("particles prepared early", prepared ? 1 : 0);
++    place_particles(ram, prepared ? *prepared : build_particles(ram, state), reuse_textures);
+     g->particles.clear();
+     g->sky_sprites.clear();
+ }
+ 
++std::optional<ParticleItems> prepare_particles(
++    std::span<const std::uint8_t> ram, const host::GameState& state
++) {
++    // A split screen's cameras come with the committed list; a mod may change its looks until then.
++    const bool split = std::ranges::any_of(g->particles, [](const State::Particle& p) {
++        return p.view != 0;
++    });
++
++    if (split || effects_dump::armed() || draw_coverage::armed()
++        || !mods::energy_materials().empty() || !mods::particle_looks().empty()) {
++        return std::nullopt;
++    }
++
++    return build_particles(ram, state);
++}
++
+ }  // namespace openrac::frontend
+diff --git a/port/game/common/frontend/state.h b/port/game/common/frontend/state.h
+index f47f1dc6..3bfa8b59 100644
+--- a/port/game/common/frontend/state.h
++++ b/port/game/common/frontend/state.h
+@@ -322,6 +322,23 @@ struct DecodedDisplayList {
+ 
+ // The producer's next scene while the worker owns the previous rendered snapshot.
+ // Only the game thread touches this single optional slot; frame() consumes it after finish_render().
++// A particle as a quad, before its texture is found: that may place a texture in the pool, which
++// needs the graphics.
++struct ParticleItem {
++    float depth;                 // Its depth along the view.
++    std::uint32_t pixels = 0;    // Its texels' address in the game's memory.
++    std::uint32_t clut = 0;      // Its palette's.
++    int log2_side = 0;           // Its texture's side.
++    renderer::EffectQuad quad;   // The quad; its key is set as it is placed.
++};
++
++// A tick's particles as quads (build_particles).
++struct ParticleItems {
++    std::vector<ParticleItem> items;   // In the order the game drew them.
++    std::vector<std::uint32_t> order;  // The items back to front, by index.
++    std::size_t particles = 0;         // The recorded particles they were built from.
++};
++
+ struct PreparedTick {
+     host::GameState state;           // Owned camera, visibility and game-object values.
+     std::optional<TickMobys> mobys;  // Owned instances and poses for that camera.
+@@ -329,6 +346,8 @@ struct PreparedTick {
+     TickDisplayList display_list;
+     // That list decoded ahead of the tick, when it was.
+     std::optional<DecodedDisplayList> decoded;
++    // Its particles as quads, when nothing but the graphics is still to be asked for them.
++    std::optional<ParticleItems> particles;
+     int level = -1;      // Pins the interpretation to the loaded level's immutable models.
+     double seconds = 0;  // CPU capture wall time, measured before the graphics handoff.
+ };
+@@ -882,7 +901,17 @@ void sky_sprite_quads(const host::GameState& state);
+ 
+ // The particles the game drew since the last frame, as effect quads back to front, seen from
+ // `state`'s camera; their textures read from `ram` (frontend/world.cpp).
+-void particle_quads(std::span<const std::uint8_t> ram, const host::GameState& state);
++void particle_quads(
++    std::span<const std::uint8_t> ram,
++    const host::GameState& state,
++    std::optional<ParticleItems> prepared = std::nullopt
++);
++// Builds the tick's particles ahead of particle_quads, while the last frame may still be drawn:
++// reads what the game recorded and asks nothing of the graphics. None when the build depends on
++// something that may still change (a mod's looks, a split screen, a recording of the particles).
++std::optional<ParticleItems> prepare_particles(
++    std::span<const std::uint8_t> ram, const host::GameState& state
++);
+ 
+ // Whether the frame cap lets a frame start now (frontend/interpolation.cpp).
+ bool frame_due(std::chrono::steady_clock::time_point now);
 diff --git a/port/game/common/mod_library.cpp b/port/game/common/mod_library.cpp
 index 3070088f..4026f394 100644
 --- a/port/game/common/mod_library.cpp
