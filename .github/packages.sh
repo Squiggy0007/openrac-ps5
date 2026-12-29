@@ -9,3 +9,5 @@ for i in 1 2 3; do
 done
 for t in clang clang++ ld.lld llvm-ar llvm-ranlib llvm-nm llvm-readelf llvm-objcopy llvm-objdump llvm-strip llvm-config; do sudo ln -sf "/usr/lib/llvm-18/bin/$t" "/usr/local/bin/$t"; done
 sudo python3 -m pip install --break-system-packages -q meson==1.13.1 mako pyyaml packaging jinja2
+# A library's download that has all but stopped is dropped, and tried again (one held a game up for twenty minutes).
+git config --global http.lowSpeedLimit 50000; git config --global http.lowSpeedTime 30

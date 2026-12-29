@@ -235,6 +235,15 @@ int main(int argc, char **argv)
     g_errfd = open(DATA_DIR "/" ERR_NAME, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     setvbuf(stderr, NULL, _IONBF, 0);
     say("OpenRAC for PS5, build " PORT_BUILD ", " NAME);
+#ifndef LAUNCHER
+    {   /* a program that did not change goes on into later builds: which app this is */
+        char t[80] = "", *b = NULL;
+        FILE *f = fopen("/app0/launcher/build.json", "r");
+        while (f && fgets(t, sizeof t, f)) if ((b = strstr(t, "\"build\": \""))) break;
+        if (f) fclose(f);
+        if (b) { b += 10; b[strcspn(b, "\"")] = 0; say("in the app of build %s", b); }
+    }
+#endif
     crash_setup();
     for (int i = 0; i < argc && argv && argv[i]; i++) say("argument %d: %s", i, argv[i]);
     int missing = 0;

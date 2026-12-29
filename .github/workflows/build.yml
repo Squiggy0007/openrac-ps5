@@ -71,14 +71,25 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_COMPILERTYPE: clang
       CCACHE_MAXSIZE: 1200M
-      EXTRA: -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      EXTRA: -DOPENRAC_GAMES=${{ matrix.game }} -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       EXTRA_HOST: -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
     steps:
       - uses: actions/checkout@v5
-      - run: echo "${{ needs.which.outputs.version }}" > ps5/VERSION
+      # A game's program is made again only when something it is made of has changed: not for the launcher, the notes or the version.
+      - id: prog
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            out
+            symbols
+          key: prog-${{ matrix.game }}-${{ needs.which.outputs.commit }}-${{ hashFiles('pins.sh', 'build.sh', 'patches/**', 'ps5/**', '!ps5/NOTES', '!ps5/VERSION', '!ps5/package.sh', '!ps5/sce_sys/**') }}
+      - if: steps.prog.outputs.cache-hit != 'true'
+        run: echo "${{ needs.which.outputs.version }}" > ps5/VERSION
       - name: Packages
+        if: steps.prog.outputs.cache-hit != 'true'
         run: .github/packages.sh
       - uses: actions/cache/restore@v5
+        if: steps.prog.outputs.cache-hit != 'true'
         with:
           path: |
             work/PS5_Vulkan
@@ -86,17 +97,50 @@ jobs:
           key: kit-${{ hashFiles('pins.sh', 'build.sh') }}-2
           fail-on-cache-miss: true
       - name: Sources
+        if: steps.prog.outputs.cache-hit != 'true'
         run: .github/step.sh ./build.sh sources
       - uses: actions/cache/restore@v5
+        if: steps.prog.outputs.cache-hit != 'true'
         with: {path: .ccache, key: "cc-${{ matrix.game }}-${{ github.run_id }}", restore-keys: "cc-${{ matrix.game }}-"}
+      # The shader compiler and what it has compiled, the same for every game.
+      - id: shaders
+        if: steps.prog.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            work/host/openrac-shader-compiler
+            work/shaders
+          key: shaders-${{ needs.which.outputs.commit }}-${{ hashFiles('pins.sh', 'build.sh', 'patches/**') }}
+          restore-keys: shaders-
       - name: Shader compiler
+        if: steps.prog.outputs.cache-hit != 'true' && steps.shaders.outputs.cache-hit != 'true'
         run: .github/step.sh ./build.sh tools
+      - if: steps.prog.outputs.cache-hit != 'true'
+        run: mkdir -p work/ps5/generated/shader_package; if [ -d work/shaders ]; then mv work/shaders work/ps5/generated/shader_package/.cache; fi
       - name: Game
+        if: steps.prog.outputs.cache-hit != 'true'
         run: .github/step.sh ./build.sh games ${{ matrix.game }}
       - uses: actions/cache/save@v5
-        if: always()
+        if: always() && steps.prog.outputs.cache-hit != 'true'
         with: {path: .ccache, key: "cc-${{ matrix.game }}-${{ github.run_id }}"}
-      - run: mkdir -p out symbols; cp work/ps5/openrac-${{ matrix.game }} out/; cp work/ps5/openrac-${{ matrix.game }}.ps5/llvm-pie.elf symbols/${{ matrix.game }}.elf
+      - if: steps.prog.outputs.cache-hit != 'true'
+        run: mkdir -p out symbols; cp work/ps5/openrac-${{ matrix.game }} out/; cp work/ps5/openrac-${{ matrix.game }}.ps5/llvm-pie.elf symbols/${{ matrix.game }}.elf
+      - uses: actions/cache/save@v5
+        if: steps.prog.outputs.cache-hit != 'true'
+        with:
+          path: |
+            out
+            symbols
+          key: ${{ steps.prog.outputs.cache-primary-key }}
+      - if: steps.prog.outputs.cache-hit != 'true' && steps.shaders.outputs.cache-hit != 'true' && matrix.game == 'rac5-ntsc'
+        run: mv work/ps5/generated/shader_package/.cache work/shaders
+      - uses: actions/cache/save@v5
+        if: steps.prog.outputs.cache-hit != 'true' && steps.shaders.outputs.cache-hit != 'true' && matrix.game == 'rac5-ntsc'
+        with:
+          path: |
+            work/host/openrac-shader-compiler
+            work/shaders
+          key: ${{ steps.shaders.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v6
         with: {name: "game-${{ matrix.game }}", path: out, retention-days: 3}
       - uses: actions/upload-artifact@v6
@@ -110,7 +154,7 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_COMPILERTYPE: clang
       CCACHE_MAXSIZE: 1200M
-      EXTRA: -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      EXTRA: -DOPENRAC_GAMES=rac1-ntsc -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       EXTRA_HOST: -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
     steps:
       - uses: actions/checkout@v5
@@ -128,9 +172,30 @@ jobs:
         run: .github/step.sh ./build.sh sources
       - uses: actions/cache/restore@v5
         with: {path: .ccache, key: "cc-app-${{ github.run_id }}", restore-keys: cc-app-}
+      - id: shaders
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            work/host/openrac-shader-compiler
+            work/shaders
+          key: shaders-${{ needs.which.outputs.commit }}-${{ hashFiles('pins.sh', 'build.sh', 'patches/**') }}
+          restore-keys: shaders-
       - name: Shader compiler
+        if: steps.shaders.outputs.cache-hit != 'true'
         run: .github/step.sh ./build.sh tools
+      - run: mkdir -p work/baker/generated/shader_package; if [ -d work/shaders ]; then mv work/shaders work/baker/generated/shader_package/.cache; fi
+      # Python and Embree for the console: made again only when how they are made changes.
+      - id: parts
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            work/cpython
+            work/python-host
+            work/python-ps5
+            work/embree
+          key: parts-${{ hashFiles('pins.sh', 'python/build-python.sh', 'python/*.c', 'python/*.h', 'baker/embree.*', 'ps5/toolchain.cmake', 'ps5/compat/**') }}
       - name: Python
+        if: steps.parts.outputs.cache-hit != 'true'
         env: {CCACHE_DISABLE: '1'}
         run: .github/step.sh ./build.sh python
       - uses: actions/download-artifact@v7
@@ -142,6 +207,15 @@ jobs:
       - uses: actions/cache/save@v5
         if: always()
         with: {path: .ccache, key: "cc-app-${{ github.run_id }}"}
+      - uses: actions/cache/save@v5
+        if: steps.parts.outputs.cache-hit != 'true'
+        with:
+          path: |
+            work/cpython
+            work/python-host
+            work/python-ps5
+            work/embree
+          key: ${{ steps.parts.outputs.cache-primary-key }}
       - run: mkdir -p symbols; cp work/launcher/openrac-launcher.ps5/llvm-pie.elf symbols/launcher.elf
       - uses: actions/upload-artifact@v6
         with: {name: OpenRAC-PS5, path: "work/dist/*"}
