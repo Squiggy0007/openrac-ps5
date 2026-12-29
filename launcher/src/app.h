@@ -24,7 +24,6 @@ struct GameState {
     bool planned = false, program = false, levels_ready = false;
     std::string image;  // the one a set-up would read
     std::uint64_t needs = 0;
-    std::string warning;  // OpenRAC's own, for a game far from finished
     std::string crash;    // the newest crash report the player has not put away
 };
 
@@ -136,6 +135,13 @@ private:
     std::string m_bake_of;
     std::uint64_t m_free = 0;
     int m_seen_jobs = 0, m_seen_images = 0;
+    struct DiscPose { float turn, size, right, shown; };  // degrees, of its own size, to the right, how clear
+    struct DiscMove { DiscPose from, to; double start; int want; };
+    DiscPose pose(std::size_t n, bool picked);
+    std::vector<DiscMove> m_discs;
+    std::string m_logo_game;
+    Colour m_logo_from, m_logo_ink;
+    double m_logo_start = -1;
     double m_looked = -100, m_now = 0, m_moved = 0, m_opened = 0;
     bool m_then_play = false, m_details = false;
     std::string m_better;  // the version that gets Balanced once its lighting is whole

@@ -159,7 +159,6 @@ GameState App::state_of(const Game& g) const {
     const Action* play = v.action("play");
     const Action* levels = v.action("port-levels");
     s.set_up = m_library.installed(g.id);
-    if (play) s.warning = play->warning;
     s.crash = new_crash(g.id);
     s.planned = !play || play->state == "planned";
     s.program = m_library.has_program(v);
@@ -239,8 +238,8 @@ GameState App::state_of(const Game& g) const {
     s.icon = kPlay;
     s.label = "Play";
     s.primary = true;
-    s.status = !s.crash.empty() ? "Crashed last time" : !s.warning.empty() ? "Early and unstable" : "Ready to play";
-    s.tone = s.crash.empty() && s.warning.empty() ? T::Ok : T::Warn;
+    s.status = !s.crash.empty() ? "Crashed last time" : "Ready to play";  // an early port too, as OpenRAC's list says; its page has the warning
+    s.tone = s.crash.empty() ? T::Ok : T::Warn;
     return s;
 }
 
@@ -775,10 +774,18 @@ void App::end_scroll(float y) {
 void App::header() {
     const Look l = look(here().game->id);
     c.glow(960, 0, 1200, 190, l.glow.alpha(.07f));
-    const float h = 40;
-    // The first letter wears the picked game's colour (Header.svelte).
-    c.fill({kLogoMark, std::end(kLogoMark)}, 56, 52 - h * .62f, h * 1.24f, l.glow, kLogoMarkIn);
-    c.fill({kLogoName, std::end(kLogoName)}, 56 + kLogoNameAt * h * 1.24f / kLogoMarkIn.h, 52 - h * .62f, h * 1.24f, kText, kLogoNameIn);
+    // The first letter wears the picked game's colour (Header.svelte), which comes in softly: a jump from one colour to
+    // another looked as if the logo itself had moved. Both parts are drawn in one box, the logo's own, on whole pixels.
+    if (m_logo_game != here().game->id) {
+        m_logo_from = m_logo_game.empty() ? l.glow : m_logo_ink;
+        m_logo_start = m_now;
+        m_logo_game = here().game->id;
+    }
+    const float come = std::clamp(float((m_now - m_logo_start) / .3), 0.f, 1.f);
+    m_logo_ink = m_logo_from.mix(l.glow, come * come * (3 - 2 * come));
+    const float h = 50, y = 27;
+    c.fill({kLogoMark, std::end(kLogoMark)}, 56, y, h, m_logo_ink, kLogoIn);
+    c.fill({kLogoName, std::end(kLogoName)}, 56, y, h, kText, kLogoIn);
 
     struct Tab { const char* name; const char* icon; Page page; };
     constexpr Tab tabs[3] = {{"Games", kLibrary, Page::Games}, {"Mods", kEdit, Page::Mods}, {"Settings", kGear, Page::Settings}};
@@ -845,6 +852,36 @@ void App::hints() {
     }
 }
 
+// SideList.svelte's disc: under the pointer it rolls a little to the right and stands out; the open one is larger and turned
+// back a little. Here the list's focus is the pointer. A move starts from wherever the last one had come to.
+App::DiscPose App::pose(std::size_t n, bool picked) {
+    constexpr DiscPose rest{0, 1, 0, .85f}, under{10, 1.1f, 4, 1}, open{-8, 1.1f, 0, 1};
+    if (m_discs.size() <= n) m_discs.resize(n + 1, {rest, rest, -10, -1});
+    DiscMove& d = m_discs[n];
+    // cubic-bezier(.34, 1.45, .64, 1) over half a second: a little past the mark, then back.
+    const auto now = [&] {
+        const float x = std::clamp(float((m_now - d.start) / .5), 0.f, 1.f);
+        float t = x;
+        for (int i = 0; i < 6; i++) {
+            const float u = 1 - t, at = 3 * u * u * t * .34f + 3 * u * t * t * .64f + t * t * t, slope = 3 * u * u * .34f + 6 * u * t * .3f + 3 * t * t * .36f;
+            t = std::clamp(t - (at - x) / std::max(slope, .05f), 0.f, 1.f);
+        }
+        const float u = 1 - t, k = x >= 1 ? 1 : 3 * u * u * t * 1.45f + 3 * u * t * t + t * t * t;
+        const auto mix = [k](float a, float b) { return a + (b - a) * k; };
+        return DiscPose{mix(d.from.turn, d.to.turn), mix(d.from.size, d.to.size), mix(d.from.right, d.to.right), std::clamp(mix(d.from.shown, d.to.shown), 0.f, 1.f)};
+    };
+    const int want = !picked ? 0 : zone() == 0 ? 1 : 2;
+    if (want != d.want) {
+        const DiscPose at = now();
+        const bool first = d.want < 0;  // the list as it opens stands still
+        d.to = want == 0 ? rest : want == 1 ? under : open;
+        d.from = first ? d.to : at;
+        d.start = m_now;
+        d.want = want;
+    }
+    return now();
+}
+
 void App::rail() {
     c.rect(0, kHeader, kRailWidth, kFoot - kHeader, kRail);
     const float h = 146, top = kHeader + (kFoot - kHeader - h * float(m_states.size())) / 2;
@@ -861,7 +898,9 @@ void App::rail() {
         const float side = 96, ix = at.x + 18, iy = y + (h - side) / 2;
         const bool later = s.kind == GameState::Kind::Unavailable || (s.planned && !s.set_up.there);
         // The print of the game's own disc, as in OpenRAC's launcher; without art, its icon for the game.
-        const bool print = c.picture(disc_print(*s.v), ix - 7, iy - 7, side + 14, side + 14, later ? .6f : 1);
+        const DiscPose p = pose(n, picked);
+        const float across = (side + 14) * p.size;
+        const bool print = c.picture(disc_print(*s.v), ix + side / 2 - across / 2 + p.right, iy + side / 2 - across / 2, across, across, later ? std::min(.6f, p.shown) : p.shown, .5f, p.turn);
         if (!print) {
         c.round(ix, iy, side, side, 22, Colour::hex(0x1c1b1b));
         const SDL_FRect in{ix, iy, side, side};

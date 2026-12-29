@@ -51,8 +51,8 @@ public:
     void fill(const std::vector<const char*>& paths, float x, float y, float height, Colour c, SDL_FRect view);  // y up, as the logo's
 
     // A PNG of the app's art folder, or of the one its launcher fetched, all of the box covered (the picture's `across`, 0 to 1, kept in view where it is cut).
-    // False when there is none (the public builds bring none, src/art.h): its caller draws its own.
-    bool picture(const std::string& name, float x, float y, float w, float h, float alpha = 1, float across = .5f);
+    // `turn`: degrees, about its middle. False when there is none (the public builds bring none, src/art.h): its caller draws its own.
+    bool picture(const std::string& name, float x, float y, float w, float h, float alpha = 1, float across = .5f, float turn = 0);
 
     void more_pictures(const std::string& folder) { m_art_more = folder + "/"; }
     void look_again();  // for pictures that were not there
@@ -64,7 +64,7 @@ private:
     struct Glyph { SDL_FRect at{}; float x = 0, y = 0, advance = 0; };
     const Glyph* glyph(Font f, int px, int index, int part);
     SDL_Texture* mask(int w, int h, const std::vector<unsigned char>& coverage);
-    void quad(SDL_Texture* t, float x, float y, float w, float h, Colour c, const SDL_FRect* from = nullptr);
+    void quad(SDL_Texture* t, float x, float y, float w, float h, Colour c, const SDL_FRect* from = nullptr, float turn = 0);
     void vertices(const std::vector<SDL_Vertex>& v, const std::vector<int>& i);
     SDL_Renderer* m_renderer = nullptr;
     int m_sent = 0;

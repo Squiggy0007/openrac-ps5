@@ -1,3 +1,4 @@
+- Launcher: discs roll and grow as you scroll through the games, early ports say Ready to play as in OpenRAC's launcher (their page keeps the warning), and the logo's colour changes softly.
 - All games: particles are read while the frame before is still being drawn, so busy scenes drop fewer frames.
 - Motion blur is off unless you turn it on, and picking a preset no longer turns it on again.
 - All games: the shared renderer is built for the PS5's own processor.

@@ -165,16 +165,17 @@ void Canvas::clip(const SDL_FRect* box) {
     SDL_SetRenderClipRect(m_renderer, &r);
 }
 
-void Canvas::quad(SDL_Texture* t, float x, float y, float w, float h, Colour c, const SDL_FRect* from) {
+void Canvas::quad(SDL_Texture* t, float x, float y, float w, float h, Colour c, const SDL_FRect* from, float turn) {
     SDL_SetTextureColorModFloat(t, c.r, c.g, c.b);
     SDL_SetTextureAlphaModFloat(t, c.a);
     const SDL_FRect to{x, y, w, h};
-    SDL_RenderTexture(m_renderer, t, from, &to);
+    if (turn != 0) SDL_RenderTextureRotated(m_renderer, t, from, &to, turn, nullptr, SDL_FLIP_NONE);
+    else SDL_RenderTexture(m_renderer, t, from, &to);
 }
 
 void Canvas::look_again() { std::erase_if(m_pictures, [](const auto& p) { return !p.second; }); }
 
-bool Canvas::picture(const std::string& name, float x, float y, float w, float h, float alpha, float across) {
+bool Canvas::picture(const std::string& name, float x, float y, float w, float h, float alpha, float across, float turn) {
     const auto [it, first] = m_pictures.try_emplace(name, nullptr);
     if (first) {
         SDL_Surface* s = SDL_LoadPNG((m_art + name + ".png").c_str());
@@ -193,7 +194,9 @@ bool Canvas::picture(const std::string& name, float x, float y, float w, float h
     if (!t) return false;
     const float tw = float(t->w), th = float(t->h), k = std::max(w / tw, h / th);
     const SDL_FRect from{(tw - w / k) * across, (th - h / k) / 2, w / k, h / k};
-    quad(t, std::round(x * m_scale), std::round(y * m_scale), std::round(w * m_scale), std::round(h * m_scale), Colour::hex(0xffffff, alpha), &from);
+    // One that turns moves by less than a pixel at a time; one that stands is on whole ones.
+    const auto at = [&](float v) { return turn != 0 ? v * m_scale : std::round(v * m_scale); };
+    quad(t, at(x), at(y), at(w), at(h), Colour::hex(0xffffff, alpha), &from, turn);
     return true;
 }
 

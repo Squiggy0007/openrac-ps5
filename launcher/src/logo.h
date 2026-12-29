@@ -18,5 +18,4 @@ inline constexpr const char* kLogoName[] = {
 };
 // The boxes they are drawn in, in points, y down: the mark alone, and both parts at one height.
 inline constexpr SDL_FRect kLogoMarkBox = {62, 176, 415, 332};
-inline constexpr SDL_FRect kLogoMarkIn = {62, 176, 414, 332}, kLogoNameIn = {483, 176, 829, 332};
-inline constexpr float kLogoNameAt = 421;  // the name's left edge from the mark's
+inline constexpr SDL_FRect kLogoIn = {62, 176, 1253, 332};  // the whole logo: the mark and the name in one box
