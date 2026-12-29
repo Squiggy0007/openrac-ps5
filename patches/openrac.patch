@@ -660,6 +660,50 @@ index a06c5992..f84b3f7a 100644
  void capture_frame(const Shown& shown) {
      configure_capture();
  
+diff --git a/port/game/common/debug/menu_controls.cpp b/port/game/common/debug/menu_controls.cpp
+index d49ab3a2..3ba3c6bd 100644
+--- a/port/game/common/debug/menu_controls.cpp
++++ b/port/game/common/debug/menu_controls.cpp
+@@ -732,6 +732,30 @@ void stick_tunings(
+     );
+ }
+ 
++// Writes the stick's switch `name` as `value` in the tab's file, and takes away what would still
++// overrule it there: this game's own value over every game's, one player's over every player's. The
++// switch shows the value in use, so without this it could not be turned: it was set in the other file.
++void flip_stick(controls::Store& store, const std::string& name, const char* value) {
++    store.set(scope(), key_for(name), value);
++
++    // Every game's: this game's own value would win.
++    if (s.controls.global) {
++        store.erase(controls::Scope::Game, key_for(name));
++    }
++
++    // Every player's: a player's own value would win.
++    if (s.controls.player < 0) {
++        for (int p = 0; p < platform::kPlayers; ++p) {
++            store.erase(controls::Scope::Game, platform::player_prefix(p) + name);
++
++            // This game's value already wins over what the file for every game says of a player.
++            if (s.controls.global) {
++                store.erase(controls::Scope::Global, platform::player_prefix(p) + name);
++            }
++        }
++    }
++}
++
+ // A stick's dead zone, outer edge, sensitivity and inversion, drawn as it reads now.
+ void stick_panel(controls::Store& store, platform::Input& input, int stick) {
+     // Stick 0 is the left one, 1 the right.
+@@ -746,7 +770,7 @@ void stick_panel(controls::Store& store, platform::Input& input, int stick) {
+     const auto invert = [&](const char* label, const char* name, bool on) {
+         // A flip is written as the other value.
+         if (menu_switch(label, on) && writable(store)) {
+-            store.set(scope(), key_for(std::format("pad_{}_{}", side, name)), on ? "0" : "1");
++            flip_stick(store, std::format("pad_{}_{}", side, name), on ? "0" : "1");
+         }
+ 
+         note_hover(static_cast<int>(id));
 diff --git a/port/game/common/debug/menu_items.cpp b/port/game/common/debug/menu_items.cpp
 index a4500f51..cbb945eb 100644
 --- a/port/game/common/debug/menu_items.cpp

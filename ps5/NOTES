@@ -1,2 +1,3 @@
 - Picking Classic, Balanced or Cinematic, or switching Enhanced graphics on in the launcher, no longer puts the render scale and draw distance back.
 - Diagnostics recordings take a picture now and then even when nothing is slow, to show a fault.
+- Controls: Invert horizontal and vertical can always be switched off, also when they were set for this game and are changed for every game, or the other way round.
