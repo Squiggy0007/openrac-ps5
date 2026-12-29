@@ -1,2 +1,3 @@
 - Launcher: every page scrolls all the way back up, and the words above and below what you are on come into view with it instead of being cut off.
 - Launcher: pressing Check now keeps you on that button while it checks.
+- All games, enhanced graphics: the invisible parts of explosions and fading objects are no longer lit, which costs the graphics chip less when one fills the screen. The picture is the same.

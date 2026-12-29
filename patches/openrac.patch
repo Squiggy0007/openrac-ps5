@@ -2986,6 +2986,23 @@ index 9ead80bc..22eb3ea4 100644
      flags.static_translucent = !state.depth_prepass && !mobys && pass == 2
                                 && m_static_translucent.id() && !specialisation_off;
      flags.early_blended =
+diff --git a/port/polaris/shaders/viewer/mesh.frag b/port/polaris/shaders/viewer/mesh.frag
+index 8d442038..db275d51 100644
+--- a/port/polaris/shaders/viewer/mesh.frag
++++ b/port/polaris/shaders/viewer/mesh.frag
+@@ -993,6 +993,12 @@ void main() {
+             if (glow_split != 0 && effect_additive == 0 && effect_half != glow_split) {
+                 discard;
+             }
++            // The half without depth: a texel too clear to change the picture (under a quarter of an
++            // 8-bit step) is left out before its lighting. An explosion near the camera lays many
++            // such layers over the whole screen, each lit as if it showed.
++            if (glow_split == 2 && c.a < 0.001) {
++                discard;
++            }
+             rgb = min(c.rgb, vec3(1.0));
+             alpha = c.a;
+             additive_effect = effect_additive != 0;
 diff --git a/port/runtime/memory.cpp b/port/runtime/memory.cpp
 index 837b51f2..e86d5ee0 100644
 --- a/port/runtime/memory.cpp
