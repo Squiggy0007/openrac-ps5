@@ -911,27 +911,26 @@ index c6b908a05..9921a90e7 100644
  
  }  // namespace
 diff --git a/port/game/common/frontend/moby_models.cpp b/port/game/common/frontend/moby_models.cpp
-index 2deeaddff..2ab7fa3bc 100644
+index 2deeaddff..e306b7f68 100644
 --- a/port/game/common/frontend/moby_models.cpp
 +++ b/port/game/common/frontend/moby_models.cpp
-@@ -737,6 +737,17 @@ void MobyReader::place_by_own_camera(DrawnMoby& d) const {
-             // picture's sides (mesh.vert), where those parked beside the screen stay unseen. A
-             // model with a window of its own (GameProfile::model_window) may stand beside it.
-             d.instance.moby_light[3] = 2.0f;
-+
-+            // Ratchet & Clank's vendor: its own moby, lit by the level's sets, becomes the menu's
-+            // frames. The menu's other mobys have set 14, made for them. Enhanced lights the vendor
-+            // in the world by its probes, so the level's set, golden in some, changed the frames'
-+            // colour as the menu opened and back as it closed: there it lights them without its hue.
-+            constexpr int kMenuLightSet = 14;
-+
-+            if (g->render.level.game == "rac1"
-+                && (static_cast<int>(d.instance.moby_light[0]) & 15) != kMenuLightSet) {
-+                d.instance.moby_light[3] = 3.0f;
-+            }
+@@ -731,8 +731,15 @@ void MobyReader::place_by_own_camera(DrawnMoby& d) const {
+             break;
          }
  
-         // A moby of another camera's space is never culled with the world's.
++        // Ratchet & Clank's vendor (class 11) stays where it stands as its shop opens, seen from the
++        // same place, though the game then draws it alone, over a picture of the world. It keeps the
++        // world's light: as one of the 2D layer's it changed colour as the shop opened and closed.
++        constexpr int kVendorClass = 11;
++        const bool vendor = g->render.level.game == "rac1" && d.moby.class_id == kVendorClass;
++
+         // A moby drawn with its own camera at full light is one of the 2D layer's.
+-        if (address == d.moby.address && d.instance.moby_light[3] == 1.0f && !camera.model_window) {
++        if (address == d.moby.address && d.instance.moby_light[3] == 1.0f && !camera.model_window
++            && !vendor) {
+             // One of the 2D layer's: in a picture wider than the game's it is cut at the game's
+             // picture's sides (mesh.vert), where those parked beside the screen stay unseen. A
+             // model with a window of its own (GameProfile::model_window) may stand beside it.
 diff --git a/port/game/common/frontend/particles.cpp b/port/game/common/frontend/particles.cpp
 index 2a1e32a3c..7d03d360d 100644
 --- a/port/game/common/frontend/particles.cpp
@@ -1200,6 +1199,24 @@ index 2a1e32a3c..7d03d360d 100644
 +}
 +
  }  // namespace openrac::frontend
+diff --git a/port/game/common/frontend/scene_frame.cpp b/port/game/common/frontend/scene_frame.cpp
+index 619398b97..02055db61 100644
+--- a/port/game/common/frontend/scene_frame.cpp
++++ b/port/game/common/frontend/scene_frame.cpp
+@@ -1051,6 +1051,13 @@ bool draw_world(SceneFrame& frame) {
+ 
+     ColourFinish finish = colour_finish(frame, enhanced);
+ 
++    // Over a kept picture no colour pass runs: a moby with the world's light corrects its own colour.
++    const bool corrects_own =
++        enhanced && input.keep_colour && graphics.agx_preview && authored_look(owner);
++    owner.scene.set_kept_picture_exposure(
++        corrects_own ? std::optional(graphics.adjusted_agx_exposure()) : std::nullopt
++    );
++
+     const bool colour_finished_by_temporal =
+         begin_temporal(frame, target, finish.run, finish.wanted);
+ 
 diff --git a/port/game/common/frontend/scene_hud.cpp b/port/game/common/frontend/scene_hud.cpp
 index 800efefb3..55a95b747 100644
 --- a/port/game/common/frontend/scene_hud.cpp
@@ -3243,8 +3260,34 @@ index 97a3a3621..104e2c096 100644
  int highest_level(std::string_view game);
  
  // The lighting inputs a bake is made for; the runtime checks a bake against them.
+diff --git a/port/polaris/enhanced/viewer/probe_lighting.cpp b/port/polaris/enhanced/viewer/probe_lighting.cpp
+index d412166e0..2c9aa47c7 100644
+--- a/port/polaris/enhanced/viewer/probe_lighting.cpp
++++ b/port/polaris/enhanced/viewer/probe_lighting.cpp
+@@ -148,6 +148,8 @@ void ProbeLighting::bind_controls(
+     }
+ 
+     shader.set("probe_gi_multiplier", gi_multiplier);
++    constexpr float kNoCorrection = -100.0f;
++    shader.set("kept_picture_exposure", kept_picture_exposure.value_or(kNoCorrection));
+     const bool terrain = layer == scene::Layer::Terrain;
+     const bool relight_terrain = terrain && active() && m_grid.game_version.starts_with("rac2-");
+ 
+diff --git a/port/polaris/enhanced/viewer/probe_lighting.h b/port/polaris/enhanced/viewer/probe_lighting.h
+index 41f886911..13abbaa0e 100644
+--- a/port/polaris/enhanced/viewer/probe_lighting.h
++++ b/port/polaris/enhanced/viewer/probe_lighting.h
+@@ -163,6 +163,8 @@ public:
+     std::optional<lighting::Float3> runtime_sunlight_direction;
+     std::optional<lighting::Float3> runtime_sunlight_colour;  // Sun colour set at run time.
+     bool enabled = true;                                      // False to turn probe lighting off.
++    // The colour correction mobys take themselves over a kept picture (level_lighting.h).
++    std::optional<float> kept_picture_exposure;
+     float gi_multiplier = 1.0f;                               // Scale on the probe light.
+     bool reflections = true;                                  // False to leave the captures out.
+     float normal_bias = 0.5f;               // Offsets along the normal and towards the eye.
 diff --git a/port/polaris/enhanced/viewer/scene_lighting.cpp b/port/polaris/enhanced/viewer/scene_lighting.cpp
-index 8dd9aa2c6..37f803254 100644
+index 8dd9aa2c6..908d0cd74 100644
 --- a/port/polaris/enhanced/viewer/scene_lighting.cpp
 +++ b/port/polaris/enhanced/viewer/scene_lighting.cpp
 @@ -85,6 +85,10 @@ std::optional<shader_sources::Options> game_light_options() {
@@ -3258,8 +3301,19 @@ index 8dd9aa2c6..37f803254 100644
  std::string SceneLighting::game_light_vertex(std::string source) const {
      const auto options = game_light_options();
  
+@@ -576,6 +580,10 @@ void SceneLighting::set_lighting(bool enabled, float multiplier) {
+     m_probes.gi_multiplier = multiplier;
+ }
+ 
++void SceneLighting::set_kept_picture_exposure(std::optional<float> stops) {
++    m_probes.kept_picture_exposure = stops;
++}
++
+ void SceneLighting::set_sunlight_direction(std::optional<renderer::Vec3> direction) {
+     m_probes.runtime_sunlight_direction = direction;
+ }
 diff --git a/port/polaris/enhanced/viewer/scene_lighting.h b/port/polaris/enhanced/viewer/scene_lighting.h
-index daace024c..d6f14d465 100644
+index daace024c..d7c7d70ed 100644
 --- a/port/polaris/enhanced/viewer/scene_lighting.h
 +++ b/port/polaris/enhanced/viewer/scene_lighting.h
 @@ -55,6 +55,7 @@ public:
@@ -3270,11 +3324,41 @@ index daace024c..d6f14d465 100644
      std::string game_light_vertex(std::string source) const override;
      std::string game_light_fragment(std::string source) const override;
      bool game_light_only() const override;
+@@ -147,6 +148,7 @@ public:
+     void set_review_view(std::optional<int> view) override;
+     void set_coverage_view(std::optional<bool> shown) override;
+     void set_lighting(bool enabled, float multiplier) override;
++    void set_kept_picture_exposure(std::optional<float> stops) override;
+     void set_material_overrides(bool enabled) override;
+     void set_reflection_probes(bool enabled) override;
+     void set_bias(float normal, float view) override;
 diff --git a/port/polaris/enhanced/viewer/shader_sources.cpp b/port/polaris/enhanced/viewer/shader_sources.cpp
-index 9903cd959..7bb076040 100644
+index 9903cd959..7b027e70b 100644
 --- a/port/polaris/enhanced/viewer/shader_sources.cpp
 +++ b/port/polaris/enhanced/viewer/shader_sources.cpp
-@@ -177,6 +177,11 @@ std::string mesh_vertex(std::string source, const Options& options) {
+@@ -9,6 +9,8 @@
+ #include "polaris/core/shader.h"
+ #include "renderer_shaders.h"
+ 
++#include <string_view>
++
+ namespace openrac::lighting::shader_sources {
+ const std::string& local_light_source() {
+     const static std::string source = [] {
+@@ -54,6 +56,12 @@ std::string probe_mesh_fragment(std::string source, const Options& options) {
+     source += shaders::glass_composite_glsl;
+     source += shaders::thin_glass_glsl;
+     source += "\n#endif\n";
++    // The colour correction's curve (agx.frag), for mobys over a kept picture.
++    source += "\n#if !defined(OPENRAC_STATIC_COLOUR)\n";
++    const std::string_view agx = renderer::shaders::agx_frag;
++    const std::size_t curve = agx.find("float AgXSigmoid(");
++    source += agx.substr(curve, agx.find("void main()") - curve);
++    source += "\n#endif\n";
+     source = probe_shader_source(std::move(source), options);
+     // Shared sunlight code reads the cloud attenuation declared by this prelude.
+     source.insert(source.find('\n') + 1, shaders::cloud_shadows_glsl);
+@@ -177,6 +185,11 @@ std::string mesh_vertex(std::string source, const Options& options) {
      return options.game_light ? source : water_vertex(std::move(source), options);
  }
  
@@ -3521,7 +3605,7 @@ index 623660b36..c20956baf 100644
  
  // One group drawn in a step: its instances and the run of primitives being joined.
 diff --git a/port/polaris/features/scene/level_lighting.h b/port/polaris/features/scene/level_lighting.h
-index 5b4b771d1..79b55b500 100644
+index 5b4b771d1..004292e58 100644
 --- a/port/polaris/features/scene/level_lighting.h
 +++ b/port/polaris/features/scene/level_lighting.h
 @@ -44,6 +44,10 @@ public:
@@ -3535,6 +3619,35 @@ index 5b4b771d1..79b55b500 100644
      // Return the mesh stages that draw only the game's own light, with no probe, reflection, fog
      // or floating code; empty when the lighting has no such form.
      [[nodiscard]] virtual std::string game_light_vertex(std::string) const { return {}; }
+@@ -218,6 +222,9 @@ public:
+ 
+     // Turns probe lighting on or off and sets its multiplier.
+     virtual void set_lighting(bool enabled, float multiplier) = 0;
++    // The exposure (stops) of the colour correction for mobys lit over a kept picture, which has had
++    // its own already and gets no other; none where the frame's own pass runs, or it is off.
++    virtual void set_kept_picture_exposure(std::optional<float> stops) = 0;
+ 
+     // Switches authored appearance independently of probe availability.
+     virtual void set_material_overrides(bool enabled) = 0;
+diff --git a/port/polaris/features/scene/level_renderer.h b/port/polaris/features/scene/level_renderer.h
+index a9889ea40..28c33a059 100644
+--- a/port/polaris/features/scene/level_renderer.h
++++ b/port/polaris/features/scene/level_renderer.h
+@@ -319,6 +319,14 @@ public:
+         }
+     }
+ 
++    // The colour correction for mobys over a kept picture (level_lighting.h).
++    void set_kept_picture_exposure(std::optional<float> stops) {
++        // Only the enhanced lighting has any.
++        if (m_lighting) {
++            m_lighting->set_kept_picture_exposure(stops);
++        }
++    }
++
+     // The settings sweep's experiments (debug/capture.cpp): the blended passes of every layer
+     // (static translucent texels, the mobys' translucent pass) left out, drawn without probe
+     // light, or drawn with the full (not the cheaper) probe light.
 diff --git a/port/polaris/features/scene/level_upload.cpp b/port/polaris/features/scene/level_upload.cpp
 index 1d1c04496..27d9424ae 100644
 --- a/port/polaris/features/scene/level_upload.cpp
@@ -3655,10 +3768,21 @@ index 201ce2538..1c5a8e478 100644
  
      solid.insert(solid.find('\n') + 1, "#define OPENRAC_SOLID 1\n");
 diff --git a/port/polaris/shaders/viewer/mesh.frag b/port/polaris/shaders/viewer/mesh.frag
-index c0fa54255..f3d6c621c 100644
+index c0fa54255..cffbe19c9 100644
 --- a/port/polaris/shaders/viewer/mesh.frag
 +++ b/port/polaris/shaders/viewer/mesh.frag
-@@ -571,6 +571,38 @@ vec3 standard_surface(vec3 diffuse, vec3 albedo, vec3 indirect, vec3 n, vec3 tow
+@@ -34,6 +34,10 @@ in vec3 v_script_emission;
+ flat in vec3 v_probe_ambient;
+ #endif
+ #ifdef OPENRAC_ENHANCED_RENDERING
++#ifndef OPENRAC_STATIC_COLOUR
++uniform float kept_picture_exposure;  // stops, below -50 none (level_lighting.h)
++vec3 AgXDisplay(vec3 scene);          // agx.frag
++#endif
+ in vec3 v_key_share;  // the part of the colour the sun gave (mesh.vert); x below 0 when unknown
+ #endif
+ in vec3 v_emission_colour;
+@@ -571,6 +575,38 @@ vec3 standard_surface(vec3 diffuse, vec3 albedo, vec3 indirect, vec3 n, vec3 tow
      return base + specular * reflection_colour * tint * optics.z;
  }
  
@@ -3697,7 +3821,7 @@ index c0fa54255..f3d6c621c 100644
  vec3 probe_surface(vec4 texel, vec3 original) {
  #ifdef OPENRAC_CLOUD_SHADOWS
      cloud_sun_attenuation = 1.0;
-@@ -729,14 +761,22 @@ vec3 probe_surface(vec4 texel, vec3 original) {
+@@ -729,14 +765,22 @@ vec3 probe_surface(vec4 texel, vec3 original) {
  #endif
      vec3 indirect = vec3(0.);
      bool covered = false;
@@ -3722,7 +3846,7 @@ index c0fa54255..f3d6c621c 100644
  #endif
      }
  #endif
-@@ -750,6 +790,14 @@ vec3 probe_surface(vec4 texel, vec3 original) {
+@@ -750,6 +794,14 @@ vec3 probe_surface(vec4 texel, vec3 original) {
      vec3 diffuse = fallback_diffuse;
      vec3 rim = vec3(0.);
  #ifndef OPENRAC_GAME_LIGHT
@@ -3737,7 +3861,7 @@ index c0fa54255..f3d6c621c 100644
      if (!fallback) {
          // Artistic GI exposure; keep the bake and direct-light energy unchanged.
          indirect *= probe_gi_multiplier;
-@@ -994,6 +1042,12 @@ void main() {
+@@ -994,6 +1046,12 @@ void main() {
              if (glow_split != 0 && effect_additive == 0 && effect_half != glow_split) {
                  discard;
              }
@@ -3750,19 +3874,25 @@ index c0fa54255..f3d6c621c 100644
              rgb = min(c.rgb, vec3(1.0));
              alpha = c.a;
              additive_effect = effect_additive != 0;
+@@ -1060,6 +1118,14 @@ void main() {
+     if (fog_colour.w > 0.5) {
+         rgb = vec3(mix(mp_vec3(fog_colour.rgb), mp_vec3(rgb), mp_float(v_fog)));
+     }
++#if defined(OPENRAC_ENHANCED_RENDERING) && !defined(OPENRAC_STATIC_COLOUR)
++    // A moby with the world's light over a kept picture (the vendor, its shop open): the picture has
++    // had its colour correction, and no pass comes over this one, so it is done here.
++    if (kept_picture_exposure > -50.0 && probe_receiver == 2 && probe_mode == 1
++        && v_probe_selector.w < 1.5) {
++        rgb = AgXDisplay(probe_linear(rgb) * exp2(kept_picture_exposure));
++    }
++#endif
+ #ifndef OPENRAC_COLOUR_SPECIALISED
+     if (additive_effect) {
+         out_colour = vec4(min(rgb * clamp(alpha, 0.0, 255.0 / 128.0), vec3(1.0)), 0.0);
 diff --git a/port/polaris/shaders/viewer/mesh.vert b/port/polaris/shaders/viewer/mesh.vert
-index ce52a1e9b..060f0c227 100644
+index ce52a1e9b..f370810cc 100644
 --- a/port/polaris/shaders/viewer/mesh.vert
 +++ b/port/polaris/shaders/viewer/mesh.vert
-@@ -32,7 +32,7 @@ layout(location = 12) in float light_slot;
- layout(location = 13) in float lights;
- #if !defined(OPENRAC_STATIC_COLOUR)
- layout(location = 14) in vec4
--    moby_light;  // set 0, set 1, cross-fade; -1 authored light, 1 world, 2 UI
-+    moby_light;  // set 0, set 1, cross-fade; -1 authored light, 1 world, 2 UI, 3 UI without hue
- #endif
- #if !defined(OPENRAC_STATIC_COLOUR)
- layout(location = 15) in vec4 moby_ambient;  // ambient RGB / 128; w: 1 + glow RGB (mode 0x10), else 0
 @@ -133,6 +133,18 @@ out vec3 v_emission_colour;
  // when the camera stood by a wall.
  out vec2 v_fog_w;
@@ -3791,20 +3921,7 @@ index ce52a1e9b..060f0c227 100644
  void main() {
      vec4 p = vec4(position, 1.0);
      vec3 n = normal;
-@@ -402,6 +416,12 @@ void main() {
-             vec3 dp = moby_point_lights[2 * point + 1].xyz;
-             lit += moby_point_lights[2 * point].rgb * max(dot(-dp, nw), 0.0);
-         }
-+#ifdef OPENRAC_ENHANCED_RENDERING
-+        // A menu's moby that the probes lit in the world a moment ago: as bright, without the hue.
-+        if (moby_light.w > 2.5 && probe_mode != 0) {
-+            lit = vec3(dot(lit, vec3(0.2126, 0.7152, 0.0722)));
-+        }
-+#endif
-         v_colour = vec4(min(lit * vertex_colour.rgb, vec3(255.0 / 128.0)), vertex_colour.a) * tint;
- #ifdef OPENRAC_ENHANCED_RENDERING
-         // The moby's own light A is its sun: the multiplier and the tint scale both parts alike.
-@@ -438,6 +458,35 @@ void main() {
+@@ -438,6 +452,35 @@ void main() {
          v_key_share = key_light_share(world_key_light(nw) * tint.rgb, v_colour.rgb);
      }
  #endif

@@ -1,8 +1,1 @@
-- The app is called OpenRAC on the console.
-- As in build 34: the newest OpenRAC, with 71 changes since the last one.
-- All games: what stands behind glass and ice stays behind it, as on the PS2.
-- Going Commando: the map screen shows its map again, no endless fall on Tabora in challenge mode, clean glass on the jump pads, fades that fill the screen.
-- Up Your Arsenal: the ship shows the nose picked in Ship Upgrades, its cockpit glass is see-through, the Hacker puzzle shows its pause and help text.
-- Deadlocked: the menus work as they should, and the water ends where the game's does.
-- Size Matters: faster shadows and light, a wider view, and the ships and the boss of the Giant Clank flights are drawn.
-- Ratchet & Clank, enhanced graphics: the Gadgetron vendor's frames no longer turn golden when the shop has opened.
+- Ratchet & Clank, enhanced graphics: the Gadgetron vendor has the same light with its shop open as before and after, so its frames keep their colour and brightness.
