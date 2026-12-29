@@ -679,14 +679,7 @@ bool App::item(const std::string& id, SDL_FRect at, std::function<void()> ok, st
     m_items.push_back({id, at, z, std::move(ok), std::move(square), std::move(turn)});
     std::string& f = m_focus[focus_key(z)];
     if (f.empty()) f = id;
-    const bool on = z == zone() && f == id;
-    // What the player is on is kept in view.
-    if (on && z == 1 && m_bottom > m_top) {
-        const float y = at.y + m_scroll;
-        if (y - 40 < m_top + m_scroll_to) m_scroll_to = std::max(0.f, y - 40 - m_top);
-        if (y + at.h + 40 > m_bottom + m_scroll_to) m_scroll_to = y + at.h + 40 - m_bottom;
-    }
-    return on;
+    return z == zone() && f == id;
 }
 
 void App::focus_ring(const std::string& id, SDL_FRect a, float r) {
@@ -695,20 +688,22 @@ void App::focus_ring(const std::string& id, SDL_FRect a, float r) {
     if (z == zone() && it != m_focus.end() && it->second == id) c.ring(a.x - 6, a.y - 6, a.w + 12, a.h + 12, r + 6, 3, kAmber);
 }
 
-void App::panel(float x, float y, float w, float h, bool lit) { c.round(x, y, w, h, 12, lit ? kPanelHi : kPanel); }
+void App::panel(float x, float y, float w, float h, bool lit) { m_panels.push_back({x, y, w, h}); c.round(x, y, w, h, 12, lit ? kPanelHi : kPanel); }
 
 float App::button(const std::string& id, float x, float y, const std::string& label, const char* icon, std::function<void()> run, int style, float h, float w) {
     const float size = h * (h > 80 ? .36f : .37f), side = h * .44f, glyph = icon ? h * .46f : 0, gap = icon ? h * .18f : 0;
     const float words = c.width(Font::SemiBold, size, label), wide = std::max(w, side * 2 + glyph + gap + words);
     const SDL_FRect at{x, y, wide, h};
-    const bool on = style != 3 ? item(id, at, std::move(run)) : false;
+    // 4: off for a moment, as while a check runs. The player stays on it instead of being moved to the next thing.
+    const bool waits = style == 4 && m_focus[focus_key(1)] == id, on = style < 3 ? item(id, at, std::move(run)) : waits ? item(id, at, {}) : false;
+    if (style == 4) style = 3;
     const Colour ground = style == 1 ? (on ? kGold : kAmber) : style == 3 ? kControl.alpha(.6f) : on ? kControlHi : kControl;
     const Colour ink = style == 1 ? kBarInk : style == 2 ? kErr : style == 3 ? kDim : kText;
     c.round(x, y, wide, h, 10, ground);
     const float from = x + (wide - glyph - gap - words) / 2;
     if (icon) c.icon(icon, from, y + (h - glyph) / 2, glyph, ink, 24, 2);
     c.text(Font::SemiBold, size, from + glyph + gap, y + h / 2, label, ink);
-    if (style != 3) focus_ring(id, at, 10);
+    if (style != 3 || waits) focus_ring(id, at, 10);
     return wide;
 }
 
@@ -757,9 +752,44 @@ void App::begin_scroll(float top, float bottom) {
     c.clip(&box);
 }
 
+// What the player is on is kept in view with what belongs to it. The words and panels between two things that can be
+// picked can't be reached by themselves: they come into view with the thing after them, those above the first one (the
+// page's title) with the first, and those under the last with the last. All of it only as far as the thing itself, with
+// a little around it, stays in view.
+void App::keep_in_view(float height, float room) {
+    if (m_dialog) return;
+    if (m_zone == 0) { m_scroll_to = 0; return; }  // in the games' list: the page as it opens
+    const std::string& id = m_focus[focus_key(1)];
+    const Item* on = nullptr;
+    for (const Item& i : m_items) if (i.zone == 1 && i.id == id) { on = &i; break; }
+    if (!on) return;
+    const auto place = [this](float at) { return at + m_scroll - m_top; };  // on the page, from its top
+    const float top = place(on->at.y), foot = top + on->at.h;
+    float from = 0, to = height;
+    for (const Item& i : m_items) {
+        if (i.zone != 1 || &i == on) continue;
+        const float a = place(i.at.y), b = a + i.at.h;
+        if (b <= top + 1) from = std::max(from, b);
+        else if (a >= foot - 1) to = std::min(to, a);
+    }
+    // Under it only what is in its own panel, unless it is the last one: the next thing brings the rest.
+    if (to < height) {
+        to = foot + 40;
+        for (const SDL_FRect& p : m_panels) if (place(p.y) <= top + 1 && place(p.y + p.h) >= foot - 1) to = std::max(to, place(p.y + p.h) + 20);
+    }
+    from = std::min(from, top - 40);
+    to = std::max(to, foot + 40);
+    if (to > m_scroll_to + room) m_scroll_to = to - room;
+    if (from < m_scroll_to) m_scroll_to = from;
+    // The thing itself comes first, its top before its foot.
+    if (foot + 40 > m_scroll_to + room) m_scroll_to = foot + 40 - room;
+    if (top - 40 < m_scroll_to) m_scroll_to = std::max(0.f, top - 40);
+}
+
 void App::end_scroll(float y) {
     c.clip(nullptr);
     const float height = y + m_scroll - m_top, room = m_bottom - m_top;
+    keep_in_view(height, room);
     m_scroll_to = std::clamp(m_scroll_to, 0.f, std::max(0.f, height - room));
     if (height > room + 1) {
         const float bar = room * room / height;
@@ -1316,7 +1346,7 @@ void App::settings_page() {
             c.text(Font::Regular, 21, x + 30, y + 128, m_channel == "latest" ? "Latest: every new build, with the newest OpenRAC. It may have new problems." : m_channel == "off" ? "Off: nothing is checked until you ask." : "Stable: only builds that were played and found good.", kDim);
             float bx = x + 30;
             if (any && !m_replaced) bx += button("update", bx, y + h - 82, "Update to build " + m_new.build, kDownload, [this] { get_update(); }, 1, 58) + 16;
-            bx += button("check", bx, y + h - 82, "Check now", kRefresh, [this] { look_for_update(true); }, m_checking || m_replaced ? 3 : 0, 58) + 16;
+            bx += button("check", bx, y + h - 82, "Check now", kRefresh, [this] { look_for_update(true); }, m_replaced ? 3 : m_checking ? 4 : 0, 58) + 16;
             button("channel", bx, y + h - 82, std::string("Get: ") + (m_channel == "latest" ? "Latest" : m_channel == "off" ? "Off" : "Stable"), kGear, [this] {
                 std::string error;
                 const std::string to = m_channel == "stable" ? "latest" : m_channel == "latest" ? "off" : "stable";
@@ -1326,7 +1356,7 @@ void App::settings_page() {
                 m_update_known = false;
                 m_update_error.clear();
                 if (to != "off") look_for_update(false);
-            }, m_checking ? 3 : 0, 58);
+            }, m_checking ? 4 : 0, 58);
             y += h + 28;
         }
     }
@@ -1346,7 +1376,7 @@ void App::settings_page() {
             m_art_wanted = !m_art_wanted;
             if (m_art_wanted) get_art(); else m_art_stop = true;
         }, 0, 58) + 16;
-        if (!all) button("art-now", bx, y + h - 82, "Try again", kRefresh, [this] { get_art(); }, m_art_busy ? 3 : 0, 58);
+        if (!all) button("art-now", bx, y + h - 82, "Try again", kRefresh, [this] { get_art(); }, m_art_busy ? 4 : 0, 58);
         y += h + 28;
     }
     {
@@ -1494,6 +1524,7 @@ void App::paint(double now) {
     if (m_jobs.busy() && here().kind != GameState::Kind::Working && m_jobs.view().version == here().v->key && m_jobs.view().kind == "setup") refresh();
 
     m_items.clear();
+    m_panels.clear();
     c.begin(kInk);
     switch (m_page) {
         case Page::Games: games_page(); break;

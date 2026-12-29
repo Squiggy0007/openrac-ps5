@@ -1,3 +1,2 @@
-- All games, enhanced graphics: the search for room among the sharpened textures, the single costliest thing on the processor, is done once a frame instead of for every object. The picture is the same.
-- All games, enhanced graphics: see-through parts of characters and objects, and explosions, use a lighter lighting step, so they cost the graphics chip less when they fill the screen.
-- Build 29's launcher changes are in this build too: discs that roll as you scroll, and Ready to play for early ports.
+- Launcher: every page scrolls all the way back up, and the words above and below what you are on come into view with it instead of being cut off.
+- Launcher: pressing Check now keeps you on that button while it checks.

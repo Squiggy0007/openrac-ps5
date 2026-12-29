@@ -88,13 +88,14 @@ private:
     void row(const std::string& id, float x, float y, float w, float h, std::function<void()> ok);
     bool item(const std::string& id, SDL_FRect at, std::function<void()> ok, std::function<void()> square = {}, std::function<void(int)> turn = {});
     void focus_ring(const std::string& id, SDL_FRect at, float r);
-    float button(const std::string& id, float x, float y, const std::string& label, const char* icon, std::function<void()> run, int look, float h = 60, float w = 0);  // look: 0 plain, 1 gold, 2 danger, 3 off
+    float button(const std::string& id, float x, float y, const std::string& label, const char* icon, std::function<void()> run, int look, float h = 60, float w = 0);  // look: 0 plain, 1 gold, 2 danger, 3 off, 4 off for a moment
     void toggle(float x, float y, bool on);
     void chip(float x, float y, const std::string& text, Colour c, Align align = Align::Left);
     void mark(float x, float y, float h, Colour c);
     void head(float x, float& y, const std::string& title, const std::string& crumb);
     void begin_scroll(float top, float bottom);
     void end_scroll(float y);
+    void keep_in_view(float height, float room);
 
     void move(Key k);
     int zone() const { return m_dialog ? 2 : m_zone; }
@@ -149,6 +150,7 @@ private:
 
     // focus: what the last frame drew, and where the player is in it
     std::vector<Item> m_items, m_before;
+    std::vector<SDL_FRect> m_panels;  // drawn in this frame
     std::map<std::string, std::string> m_focus;  // by page and zone
     int m_zone = 0;                              // 0: the games' list, 1: the page
     std::string focus_key(int zone) const;
