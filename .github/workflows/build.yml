@@ -59,8 +59,30 @@ jobs:
             work/PS5_Vulkan
             work/RUFFLE5
           key: ${{ steps.kit.outputs.cache-primary-key }}
+  # Once: build 28 was made before programs were kept, and build 29's games are the same to the last file. To be removed after it.
+  seed:
+    needs: which
+    runs-on: ubuntu-24.04
+    permissions: {contents: read, actions: read}
+    strategy:
+      matrix: {game: [rac1-ntsc, rac2-ntsc, rac2-ntsc2, rac3-ntsc, rac4-ntsc, rac5-ntsc]}
+    steps:
+      - uses: actions/checkout@v5
+        with: {fetch-depth: 0}
+      - run: git diff --exit-code --stat 6a4b830 HEAD -- pins.sh build.sh patches ps5 ':!ps5/NOTES' ':!ps5/VERSION' ':!ps5/package.sh' ':!ps5/sce_sys'
+      - uses: actions/download-artifact@v7
+        with: {name: "game-${{ matrix.game }}", path: out, run-id: 52425080710, github-token: "${{ github.token }}"}
+      - uses: actions/download-artifact@v7
+        with: {name: "symbols-${{ matrix.game }}", path: symbols, run-id: 52425080710, github-token: "${{ github.token }}"}
+      - uses: actions/cache/save@v5
+        with:
+          path: |
+            out
+            symbols
+          key: prog-${{ matrix.game }}-${{ needs.which.outputs.commit }}-${{ hashFiles('pins.sh', 'build.sh', 'patches/**', 'ps5/**', '!ps5/NOTES', '!ps5/VERSION', '!ps5/package.sh', '!ps5/sce_sys/**') }}
   game:
-    needs: [which, kit]
+    needs: [which, kit, seed]
+    if: ${{ !cancelled() && needs.kit.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
@@ -147,6 +169,7 @@ jobs:
         with: {name: "symbols-${{ matrix.game }}", path: symbols, retention-days: 30}
   app:
     needs: [which, game]
+    if: ${{ !cancelled() && needs.game.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
@@ -223,6 +246,7 @@ jobs:
         with: {name: symbols-launcher, path: symbols, retention-days: 30}
   publish:
     needs: [which, app]
+    if: ${{ !cancelled() && needs.app.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions: {contents: write}
     env: {GH_TOKEN: "${{ github.token }}", V: "${{ needs.which.outputs.version }}", C: "${{ needs.which.outputs.commit }}"}
