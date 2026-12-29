@@ -12,7 +12,7 @@ build)
   cp dist/update.json "update-$V.json"; gh release upload latest "update-$V.json" --clobber
   gh release upload latest dist/update.json --clobber        # last: from here on launchers see it
   { echo "Every build, for testing. This one: build $V, OpenRAC $C."; echo; sed -n 's/^- /- /p' ps5/NOTES; } > notes.md
-  gh release edit latest --prerelease --title "Latest: build $V" --notes-file notes.md
+  gh release edit latest --prerelease --title "Build $V" --notes-file notes.md
   # the last five builds stay
   gh release view latest --json assets -q '.assets[].name' | sed -n 's/^update-\(.*\)\.json$/\1/p' | sort -V | head -n -5 | while read -r old; do
     gh release delete-asset latest "update-$old.json" -y || true; gh release delete-asset latest "OpenRAC-PS5-build$old.zip" -y || true; done ;;
@@ -30,7 +30,7 @@ json.dump(i, open(path, "w"), indent=1)
 open("notes.md", "w").write("".join(f"- {n}\n" for n in i["notes"]) + f"\nOpenRAC {i['openrac']}. No game is included: every game is set up on the PS5 from your own disc.\n")
 print(i.get("source", ""))
 PY
-  gh release view "v0.$V" > /dev/null 2>&1 || gh release create "v0.$V" now/OpenRAC-PS5.zip --target "$(cat now/source)" --latest --title "OpenRAC for PS5 0.$V" --notes-file notes.md
+  gh release view "v0.$V" > /dev/null 2>&1 || gh release create "v0.$V" now/OpenRAC-PS5.zip --target "$(cat now/source)" --latest --title "Build $V (stable)" --notes-file notes.md
   page stable; gh release upload stable now/update.json --clobber
-  gh release edit stable --prerelease --title "Stable: build $V" --notes "Launchers that get the played builds read which one it is here: build $V." ;;
+  gh release edit stable --prerelease --title "Build $V (stable channel)" --notes "Launchers that get the played builds read which one it is here: build $V." ;;
 esac
