@@ -1,12 +1,13 @@
 name: Build
 on:
   push: {branches: [main], paths-ignore: ['**.md']}
-  schedule: [{cron: '23 14 * * *'}]     # once a day: is there a newer OpenRAC?
+  schedule: [{cron: '23 14 * * *'}]     # once a day: does a newer OpenRAC still build with ours? It is never published (publish)
   workflow_dispatch:
     inputs:
       openrac: {description: "OpenRAC commit or branch (empty: the pinned one)", default: ""}
 permissions: {contents: read}
-concurrency: {group: build, cancel-in-progress: false}
+# The daily check has a line of its own, so that it never holds up a build that was asked for.
+concurrency: {group: "${{ github.event_name == 'schedule' && 'check' || 'build' }}", cancel-in-progress: false}
 jobs:
   which:
     runs-on: ubuntu-24.04
@@ -227,7 +228,8 @@ jobs:
         with: {name: symbols-launcher, path: symbols, retention-days: 30}
   publish:
     needs: [which, app]
-    if: ${{ !cancelled() && needs.app.result == 'success' }}
+    # Only what someone asked for and will try goes out, never the daily check's build.
+    if: ${{ !cancelled() && needs.app.result == 'success' && github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
     permissions: {contents: write}
     env: {GH_TOKEN: "${{ github.token }}", V: "${{ needs.which.outputs.version }}", C: "${{ needs.which.outputs.commit }}"}
