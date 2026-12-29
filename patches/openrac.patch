@@ -1,5 +1,5 @@
 diff --git a/docs/port/RENDER_PERF.md b/docs/port/RENDER_PERF.md
-index 62c020ba..38858e15 100644
+index 62c020ba4..38858e15e 100644
 --- a/docs/port/RENDER_PERF.md
 +++ b/docs/port/RENDER_PERF.md
 @@ -108,6 +108,7 @@ select Normal. `set()` in the tests switches a registry entry on at any detail.
@@ -11,7 +11,7 @@ index 62c020ba..38858e15 100644
  | `vk-pass-tape` | on, Adreno before 650 | none (exact) | A deferred pass's commands are kept on the CPU and recorded into the frame's own buffer at the pass's end, not into a secondary buffer. Adreno before 650 turns its low-resolution Z off for a pass run from a secondary buffer ([vk-pass-tape](#vk-pass-tape-lrz-on-older-adreno)). |
  | `texture-identity-cache` | on | none (exact) | A level's picture identities (the SHA-256 the material rules match) are kept in the cache folder between runs and found by a cheap XXH3 key, so a load hashes only new pictures ([texture-identity-cache](#texture-identity-cache-picture-identities-kept)). |
 diff --git a/port/cmake/Dependencies.cmake b/port/cmake/Dependencies.cmake
-index c1d4af97..06a70b84 100644
+index c1d4af97c..06a70b84d 100644
 --- a/port/cmake/Dependencies.cmake
 +++ b/port/cmake/Dependencies.cmake
 @@ -73,7 +73,7 @@ else()
@@ -24,7 +24,7 @@ index c1d4af97..06a70b84 100644
    endif()
    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 diff --git a/port/cmake/Window.cmake b/port/cmake/Window.cmake
-index f79e2fac..df530411 100644
+index f79e2fac7..df530411a 100644
 --- a/port/cmake/Window.cmake
 +++ b/port/cmake/Window.cmake
 @@ -90,7 +90,7 @@ target_include_directories(openrac_platform PRIVATE "${PROJECT_SOURCE_DIR}/../sd
@@ -37,7 +37,7 @@ index f79e2fac..df530411 100644
    target_link_libraries(openrac_taunter_output PUBLIC openrac_common openrac_sdl3 openrac_taunter)
  else()
 diff --git a/port/common/sampler.cpp b/port/common/sampler.cpp
-index dbb7f16b..bcba6323 100644
+index dbb7f16b7..bcba6323e 100644
 --- a/port/common/sampler.cpp
 +++ b/port/common/sampler.cpp
 @@ -439,6 +439,290 @@ std::string stop() {
@@ -332,7 +332,7 @@ index dbb7f16b..bcba6323 100644
  
  bool available() {
 diff --git a/port/common/stats.h b/port/common/stats.h
-index 36435395..7146dca9 100644
+index 364353951..7146dca90 100644
 --- a/port/common/stats.h
 +++ b/port/common/stats.h
 @@ -69,6 +69,15 @@ inline void count(Counter counter, std::uint64_t by = 1) {
@@ -352,7 +352,7 @@ index 36435395..7146dca9 100644
  
  // Whether any client wants the measurements, set by set_enabled. Atomic, relaxed: set_enabled
 diff --git a/port/common/system_info.cpp b/port/common/system_info.cpp
-index d0a74f00..d6fe4d0a 100644
+index d0a74f001..d6fe4d0aa 100644
 --- a/port/common/system_info.cpp
 +++ b/port/common/system_info.cpp
 @@ -21,6 +21,9 @@
@@ -407,7 +407,7 @@ index d0a74f00..d6fe4d0a 100644
      return 0;
  #endif
 diff --git a/port/game/common/debug/capture.cpp b/port/game/common/debug/capture.cpp
-index a06c5992..f84b3f7a 100644
+index a06c59922..f84b3f7af 100644
 --- a/port/game/common/debug/capture.cpp
 +++ b/port/game/common/debug/capture.cpp
 @@ -7,6 +7,7 @@
@@ -661,7 +661,7 @@ index a06c5992..f84b3f7a 100644
      configure_capture();
  
 diff --git a/port/game/common/debug/menu_controls.cpp b/port/game/common/debug/menu_controls.cpp
-index bc9a31cf..7956a8c7 100644
+index bc9a31cff..7956a8c71 100644
 --- a/port/game/common/debug/menu_controls.cpp
 +++ b/port/game/common/debug/menu_controls.cpp
 @@ -716,6 +716,35 @@ std::array<Tuning, kStickRows> stick_tunings(const controls::Store& store, Id id
@@ -726,7 +726,7 @@ index bc9a31cf..7956a8c7 100644
  }
  
 diff --git a/port/game/common/debug/menu_items.cpp b/port/game/common/debug/menu_items.cpp
-index 58364297..279ce42c 100644
+index 583642971..279ce42c8 100644
 --- a/port/game/common/debug/menu_items.cpp
 +++ b/port/game/common/debug/menu_items.cpp
 @@ -34,6 +34,7 @@
@@ -777,7 +777,7 @@ index 58364297..279ce42c 100644
          case Id::Count:  // no entry
              return nullptr;
 diff --git a/port/game/common/debug/overlay.h b/port/game/common/debug/overlay.h
-index 4ad364f1..6cb36054 100644
+index 4ad364f1a..6cb360548 100644
 --- a/port/game/common/debug/overlay.h
 +++ b/port/game/common/debug/overlay.h
 @@ -739,6 +739,11 @@ std::string capture_badge();
@@ -793,7 +793,7 @@ index 4ad364f1..6cb36054 100644
  
  // Draws the marks over the game's picture (`shown`): a ring round the selected moby and the
 diff --git a/port/game/common/debug_overlay.cpp b/port/game/common/debug_overlay.cpp
-index 7240a9b2..51918cff 100644
+index 7240a9b2e..51918cff5 100644
 --- a/port/game/common/debug_overlay.cpp
 +++ b/port/game/common/debug_overlay.cpp
 @@ -1953,10 +1953,19 @@ void draw_prepared(const ImDrawData* data) {
@@ -818,7 +818,7 @@ index 7240a9b2..51918cff 100644
      if (s.shot_tick) {
          const bool photo = s.photo.on;
 diff --git a/port/game/common/frontend.cpp b/port/game/common/frontend.cpp
-index 63441e75..48949034 100644
+index 63441e75f..489490340 100644
 --- a/port/game/common/frontend.cpp
 +++ b/port/game/common/frontend.cpp
 @@ -654,7 +654,7 @@ bool start_sdl(const std::string& game_id, std::string& error) {
@@ -831,7 +831,7 @@ index 63441e75..48949034 100644
      subsystems |= platform::kAudio;
  #endif
 diff --git a/port/game/common/frontend/frame.cpp b/port/game/common/frontend/frame.cpp
-index c6b908a0..9921a90e 100644
+index c6b908a05..9921a90e7 100644
 --- a/port/game/common/frontend/frame.cpp
 +++ b/port/game/common/frontend/frame.cpp
 @@ -35,6 +35,7 @@
@@ -911,7 +911,7 @@ index c6b908a0..9921a90e 100644
  
  }  // namespace
 diff --git a/port/game/common/frontend/moby_models.cpp b/port/game/common/frontend/moby_models.cpp
-index 2deeaddf..2ab7fa3b 100644
+index 2deeaddff..2ab7fa3bc 100644
 --- a/port/game/common/frontend/moby_models.cpp
 +++ b/port/game/common/frontend/moby_models.cpp
 @@ -737,6 +737,17 @@ void MobyReader::place_by_own_camera(DrawnMoby& d) const {
@@ -933,7 +933,7 @@ index 2deeaddf..2ab7fa3b 100644
  
          // A moby of another camera's space is never culled with the world's.
 diff --git a/port/game/common/frontend/particles.cpp b/port/game/common/frontend/particles.cpp
-index 2a1e32a3..7d03d360 100644
+index 2a1e32a3c..7d03d360d 100644
 --- a/port/game/common/frontend/particles.cpp
 +++ b/port/game/common/frontend/particles.cpp
 @@ -9,6 +9,7 @@
@@ -1201,7 +1201,7 @@ index 2a1e32a3..7d03d360 100644
 +
  }  // namespace openrac::frontend
 diff --git a/port/game/common/frontend/scene_hud.cpp b/port/game/common/frontend/scene_hud.cpp
-index 800efefb..55a95b74 100644
+index 800efefb3..55a95b747 100644
 --- a/port/game/common/frontend/scene_hud.cpp
 +++ b/port/game/common/frontend/scene_hud.cpp
 @@ -10,6 +10,7 @@
@@ -1227,7 +1227,7 @@ index 800efefb..55a95b74 100644
      // A split screen's world is its players' pictures. Those the 2D path draws at their place are not
      // on the frame yet, so all of them are put on the copy: without them it is the clear colour alone.
 diff --git a/port/game/common/frontend/state.h b/port/game/common/frontend/state.h
-index a4a43b02..b90bde70 100644
+index 058fc7c10..35ae26be3 100644
 --- a/port/game/common/frontend/state.h
 +++ b/port/game/common/frontend/state.h
 @@ -326,6 +326,23 @@ struct DecodedDisplayList {
@@ -1263,7 +1263,7 @@ index a4a43b02..b90bde70 100644
      int level = -1;      // Pins the interpretation to the loaded level's immutable models.
      double seconds = 0;  // CPU capture wall time, measured before the graphics handoff.
  };
-@@ -884,7 +903,17 @@ void sky_sprite_quads(const host::GameState& state);
+@@ -888,7 +907,17 @@ void sky_sprite_quads(const host::GameState& state);
  
  // The particles the game drew since the last frame, as effect quads back to front, seen from
  // `state`'s camera; their textures read from `ram` (frontend/world.cpp).
@@ -1283,7 +1283,7 @@ index a4a43b02..b90bde70 100644
  // Whether the frame cap lets a frame start now (frontend/interpolation.cpp).
  bool frame_due(std::chrono::steady_clock::time_point now);
 diff --git a/port/game/common/menu_catalog.cpp b/port/game/common/menu_catalog.cpp
-index f05232a7..28d25399 100644
+index f05232a72..28d25399f 100644
 --- a/port/game/common/menu_catalog.cpp
 +++ b/port/game/common/menu_catalog.cpp
 @@ -346,6 +346,10 @@ constexpr Entry kEntries[] = {
@@ -1306,7 +1306,7 @@ index f05232a7..28d25399 100644
      "quit",
  };
 diff --git a/port/game/common/menu_catalog.h b/port/game/common/menu_catalog.h
-index edb42d52..f1664f20 100644
+index edb42d52d..f1664f208 100644
 --- a/port/game/common/menu_catalog.h
 +++ b/port/game/common/menu_catalog.h
 @@ -182,6 +182,7 @@ enum class Id : std::uint8_t {
@@ -1318,7 +1318,7 @@ index edb42d52..f1664f20 100644
      FilePlaces,
      // Program
 diff --git a/port/game/common/mod_library.cpp b/port/game/common/mod_library.cpp
-index 3070088f..4026f394 100644
+index 3070088fd..4026f394c 100644
 --- a/port/game/common/mod_library.cpp
 +++ b/port/game/common/mod_library.cpp
 @@ -17,9 +17,9 @@
@@ -1334,7 +1334,7 @@ index 3070088f..4026f394 100644
  #include <sys/vfs.h>
  #endif
 diff --git a/port/game/common/net/coop_link_test.c b/port/game/common/net/coop_link_test.c
-index 2862ad93..0f65cc68 100644
+index 2862ad936..0f65cc682 100644
 --- a/port/game/common/net/coop_link_test.c
 +++ b/port/game/common/net/coop_link_test.c
 @@ -18,6 +18,8 @@ typedef struct pollfd poll_entry;
@@ -1347,7 +1347,7 @@ index 2862ad93..0f65cc68 100644
  #include <errno.h>
  #include <fcntl.h>
 diff --git a/port/game/common/program/game_copy.cpp b/port/game/common/program/game_copy.cpp
-index f532d54f..f6c6ffbd 100644
+index f532d54f0..f6c6ffbde 100644
 --- a/port/game/common/program/game_copy.cpp
 +++ b/port/game/common/program/game_copy.cpp
 @@ -37,6 +37,8 @@
@@ -1360,7 +1360,7 @@ index f532d54f..f6c6ffbd 100644
  
  #if defined(_WIN32)
 diff --git a/port/game/common/program/sound.cpp b/port/game/common/program/sound.cpp
-index 9f7d533b..57f00a19 100644
+index 9f7d533b9..57f00a19a 100644
 --- a/port/game/common/program/sound.cpp
 +++ b/port/game/common/program/sound.cpp
 @@ -531,7 +531,7 @@ void open_output(taunter::Timeline& timeline) {
@@ -1373,7 +1373,7 @@ index 9f7d533b..57f00a19 100644
  #else
      parts.device = taunter::make_miniaudio_device(plays_to_nobody());
 diff --git a/port/game/common/settings.cpp b/port/game/common/settings.cpp
-index 7eabf60c..0ffaafdc 100644
+index 7eabf60c2..0ffaafdc8 100644
 --- a/port/game/common/settings.cpp
 +++ b/port/game/common/settings.cpp
 @@ -137,12 +137,24 @@ constexpr PresetValues kPresets[] = {
@@ -1447,7 +1447,7 @@ index 7eabf60c..0ffaafdc 100644
              return static_cast<EnhancedPreset>(n);
          }
 diff --git a/port/game/common/settings.h b/port/game/common/settings.h
-index 4787d78c..44bcfadd 100644
+index 4787d78c7..44bcfaddc 100644
 --- a/port/game/common/settings.h
 +++ b/port/game/common/settings.h
 @@ -339,7 +339,11 @@ struct Settings {
@@ -1463,7 +1463,7 @@ index 4787d78c..44bcfadd 100644
      renderer::MotionBlurSettings motion_blur_settings;
      float lily_momentum = .25f;  // Tilt response time in seconds; zero follows waves immediately.
 diff --git a/port/game/rac4-ntsc/host/coop_link_test.c b/port/game/rac4-ntsc/host/coop_link_test.c
-index 2cb70754..2abcfc5e 100644
+index 2cb707541..2abcfc5e8 100644
 --- a/port/game/rac4-ntsc/host/coop_link_test.c
 +++ b/port/game/rac4-ntsc/host/coop_link_test.c
 @@ -20,6 +20,7 @@ typedef SOCKET socket_handle;
@@ -1475,7 +1475,7 @@ index 2cb70754..2abcfc5e 100644
  #include <errno.h>
  #include <fcntl.h>
 diff --git a/port/game/rac4-ntsc/hostgen.json b/port/game/rac4-ntsc/hostgen.json
-index 5eca454c..d2a8ebfa 100644
+index 5eca454c0..d2a8ebfa4 100644
 --- a/port/game/rac4-ntsc/hostgen.json
 +++ b/port/game/rac4-ntsc/hostgen.json
 @@ -174,6 +174,7 @@
@@ -1487,7 +1487,7 @@ index 5eca454c..d2a8ebfa 100644
      "interface": "asm_interface.json",
      "wide": "mp/wide.json",
 diff --git a/port/platform/gpu_driver.cpp b/port/platform/gpu_driver.cpp
-index 52b035e9..56c2928c 100644
+index 52b035e99..56c2928c5 100644
 --- a/port/platform/gpu_driver.cpp
 +++ b/port/platform/gpu_driver.cpp
 @@ -8,6 +8,11 @@
@@ -1515,7 +1515,7 @@ index 52b035e9..56c2928c 100644
  
  }  // namespace openrac::platform
 diff --git a/port/polaris/assets/textures/texture_pool.cpp b/port/polaris/assets/textures/texture_pool.cpp
-index 904a9494..a3190e84 100644
+index 904a9494f..a3190e840 100644
 --- a/port/polaris/assets/textures/texture_pool.cpp
 +++ b/port/polaris/assets/textures/texture_pool.cpp
 @@ -1123,18 +1123,51 @@ void TexturePool::rest_field(Entry& e, TextureHandle handle) {
@@ -1606,7 +1606,7 @@ index 904a9494..a3190e84 100644
  
  std::size_t TexturePool::size() const {
 diff --git a/port/polaris/assets/textures/texture_pool.h b/port/polaris/assets/textures/texture_pool.h
-index b6bedb5a..85136f9d 100644
+index b6bedb5ac..85136f9d6 100644
 --- a/port/polaris/assets/textures/texture_pool.h
 +++ b/port/polaris/assets/textures/texture_pool.h
 @@ -230,8 +230,9 @@ public:
@@ -1653,7 +1653,7 @@ index b6bedb5a..85136f9d 100644
      void delete_gpu(Entry& e);
      // For the dump (texture_pack::CycleWatch): `texture` drawn from the upload at `tex0`.
 diff --git a/port/polaris/backends/vulkan/draw/gpu_draw.inc b/port/polaris/backends/vulkan/draw/gpu_draw.inc
-index a81dffd1..f5e6f703 100644
+index a81dffd1f..f5e6f703b 100644
 --- a/port/polaris/backends/vulkan/draw/gpu_draw.inc
 +++ b/port/polaris/backends/vulkan/draw/gpu_draw.inc
 @@ -560,8 +560,7 @@ bool gpu_submit_draw(
@@ -1686,7 +1686,7 @@ index a81dffd1..f5e6f703 100644
          VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
          static_cast<int>(ranges.front().count),
 diff --git a/port/polaris/backends/vulkan/draw/vk_draw.cpp b/port/polaris/backends/vulkan/draw/vk_draw.cpp
-index 129cbdcb..e6a373c1 100644
+index 129cbdcb3..e6a373c14 100644
 --- a/port/polaris/backends/vulkan/draw/vk_draw.cpp
 +++ b/port/polaris/backends/vulkan/draw/vk_draw.cpp
 @@ -7,6 +7,7 @@
@@ -1738,7 +1738,7 @@ index 129cbdcb..e6a373c1 100644
                m_profile != nullptr && std::exchange(submission_scope().previous_draw, false)
            ),
 diff --git a/port/polaris/backends/vulkan/pipelines/programs.cpp b/port/polaris/backends/vulkan/pipelines/programs.cpp
-index d5d122b1..4ecefb6a 100644
+index d5d122b19..4ecefb6a7 100644
 --- a/port/polaris/backends/vulkan/pipelines/programs.cpp
 +++ b/port/polaris/backends/vulkan/pipelines/programs.cpp
 @@ -971,12 +971,45 @@ void mark_uniforms(Program& p, std::size_t offset) {
@@ -1802,7 +1802,7 @@ index d5d122b1..4ecefb6a 100644
      }
  }
 diff --git a/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp b/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
-index 234d4f14..1c91244a 100644
+index 234d4f14b..1c91244a2 100644
 --- a/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
 +++ b/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
 @@ -792,7 +792,6 @@ float finish_pipelines(double seconds, bool whole) {
@@ -1814,7 +1814,7 @@ index 234d4f14..1c91244a 100644
  
      // Said with the time it took, which the loading screen covered.
 diff --git a/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp b/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
-index b9fbe583..4b446561 100644
+index b9fbe583e..4b4465613 100644
 --- a/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
 +++ b/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
 @@ -910,8 +910,8 @@ std::optional<VkPipeline> prewarm_take(const PipelineKey& k, std::uint64_t hash)
@@ -1946,7 +1946,7 @@ index b9fbe583..4b446561 100644
  }
  
 diff --git a/port/polaris/backends/vulkan/presentation/vk_present.cpp b/port/polaris/backends/vulkan/presentation/vk_present.cpp
-index d57e9ca3..4fdebb92 100644
+index d57e9ca3e..4fdebb921 100644
 --- a/port/polaris/backends/vulkan/presentation/vk_present.cpp
 +++ b/port/polaris/backends/vulkan/presentation/vk_present.cpp
 @@ -654,6 +654,10 @@ void publish_counters() {
@@ -1961,7 +1961,7 @@ index d57e9ca3..4fdebb92 100644
      stats::gauge("pipeline_compile_s", g->pipeline_compile_s.load(std::memory_order_relaxed));
      stats::gauge(
 diff --git a/port/polaris/backends/vulkan/vk.cpp b/port/polaris/backends/vulkan/vk.cpp
-index 37e09d4e..0f60468a 100644
+index 37e09d4ea..0f60468a8 100644
 --- a/port/polaris/backends/vulkan/vk.cpp
 +++ b/port/polaris/backends/vulkan/vk.cpp
 @@ -541,8 +541,7 @@ bool draw_short_indexed_instances(unsigned first, unsigned count, int instances,
@@ -1984,7 +1984,7 @@ index 37e09d4e..0f60468a 100644
 +
  }  // namespace openrac::vk
 diff --git a/port/polaris/backends/vulkan/vk.h b/port/polaris/backends/vulkan/vk.h
-index 2c258172..e7bb7784 100644
+index 2c258172f..e7bb7784b 100644
 --- a/port/polaris/backends/vulkan/vk.h
 +++ b/port/polaris/backends/vulkan/vk.h
 @@ -586,5 +586,7 @@ std::uint32_t vendor_id();
@@ -1996,7 +1996,7 @@ index 2c258172..e7bb7784 100644
  
  }  // namespace openrac::vk
 diff --git a/port/polaris/backends/vulkan/vk_pipeline_keys.h b/port/polaris/backends/vulkan/vk_pipeline_keys.h
-index 699aec40..8f3b096c 100644
+index 699aec402..8f3b096cd 100644
 --- a/port/polaris/backends/vulkan/vk_pipeline_keys.h
 +++ b/port/polaris/backends/vulkan/vk_pipeline_keys.h
 @@ -204,7 +204,6 @@ struct PipelinePrewarm {
@@ -2016,7 +2016,7 @@ index 699aec40..8f3b096c 100644
      bool stop = false;                   // Set at close: the workers return.
      bool started = false;                // The workers have been started.
 diff --git a/port/polaris/core/frame/world_colour.cpp b/port/polaris/core/frame/world_colour.cpp
-index f3ce80c2..58b5ff38 100644
+index f3ce80c2a..58b5ff38b 100644
 --- a/port/polaris/core/frame/world_colour.cpp
 +++ b/port/polaris/core/frame/world_colour.cpp
 @@ -139,20 +139,16 @@ Result<void> Renderer::record_opaque_range(
@@ -2044,7 +2044,7 @@ index f3ce80c2..58b5ff38 100644
          },
          ColourAttachments::ColourDepth,
 diff --git a/port/polaris/core/settings/render_opt.cpp b/port/polaris/core/settings/render_opt.cpp
-index 58eb7a10..7f2861fd 100644
+index 58eb7a109..7f2861fd3 100644
 --- a/port/polaris/core/settings/render_opt.cpp
 +++ b/port/polaris/core/settings/render_opt.cpp
 @@ -222,6 +222,11 @@ constexpr std::array<Entry, kOptCount> kEntries = {{
@@ -2060,7 +2060,7 @@ index 58eb7a10..7f2861fd 100644
       "with shadow-far-alternate, one far sun cascade a frame: 1 every other frame, 2 and 3 every fourth",
       true, Tolerance{0.25, 255}, EffectsDetail::Low},
 diff --git a/port/polaris/core/settings/render_opt.h b/port/polaris/core/settings/render_opt.h
-index 2d004731..8f5a6398 100644
+index 2d0047312..8f5a63982 100644
 --- a/port/polaris/core/settings/render_opt.h
 +++ b/port/polaris/core/settings/render_opt.h
 @@ -116,6 +116,8 @@ enum class Opt : std::uint8_t {
@@ -2073,7 +2073,7 @@ index 2d004731..8f5a6398 100644
      ShadowFarQuarter,
      // probe-selection-direct-depth: sample the depth-only prepass directly
 diff --git a/port/polaris/core/shader.cpp b/port/polaris/core/shader.cpp
-index 54415543..d6977b8b 100644
+index 54415543d..d6977b8b5 100644
 --- a/port/polaris/core/shader.cpp
 +++ b/port/polaris/core/shader.cpp
 @@ -6,6 +6,7 @@
@@ -2161,7 +2161,7 @@ index 54415543..d6977b8b 100644
  }
  
 diff --git a/port/polaris/core/shader.h b/port/polaris/core/shader.h
-index fe9a9431..4b7ac52b 100644
+index fe9a9431c..4b7ac52b7 100644
 --- a/port/polaris/core/shader.h
 +++ b/port/polaris/core/shader.h
 @@ -14,6 +14,7 @@
@@ -2258,7 +2258,7 @@ index fe9a9431..4b7ac52b 100644
      mutable std::vector<LocationList> m_lists;
  };
 diff --git a/port/polaris/enhanced/fsr3/README.md b/port/polaris/enhanced/fsr3/README.md
-index 145ac8f8..1e53c578 100644
+index 145ac8f83..1e53c5786 100644
 --- a/port/polaris/enhanced/fsr3/README.md
 +++ b/port/polaris/enhanced/fsr3/README.md
 @@ -22,6 +22,9 @@ not needed at runtime.
@@ -2272,7 +2272,7 @@ index 145ac8f8..1e53c578 100644
  The generated upscaler header also sizes context storage for the platform's wide characters;
  the SDK and its callers use this same header. `sdk_compat.h` supplies missing standard includes
 diff --git a/port/polaris/enhanced/fsr3/prepare_sdk.py b/port/polaris/enhanced/fsr3/prepare_sdk.py
-index 9c40f0e4..9d76752a 100644
+index 9c40f0e48..9d76752ab 100644
 --- a/port/polaris/enhanced/fsr3/prepare_sdk.py
 +++ b/port/polaris/enhanced/fsr3/prepare_sdk.py
 @@ -61,6 +61,29 @@ def core_float16_support(backend):
@@ -2412,7 +2412,7 @@ index 9c40f0e4..9d76752a 100644
      backend = backend.replace(
          'backendInterface->fpSwapChainConfigureFrameGeneration = ffxSetFrameGenerationConfigToSwapchainVK;',
 diff --git a/port/polaris/enhanced/fsr3/sdk_context.cpp b/port/polaris/enhanced/fsr3/sdk_context.cpp
-index f2f6253a..a60f2d3d 100644
+index f2f6253ab..a60f2d3df 100644
 --- a/port/polaris/enhanced/fsr3/sdk_context.cpp
 +++ b/port/polaris/enhanced/fsr3/sdk_context.cpp
 @@ -90,7 +90,8 @@ struct SdkContext::State {
@@ -2426,7 +2426,7 @@ index f2f6253a..a60f2d3d 100644
  
          description.flags = FFX_FSR3UPSCALER_ENABLE_DEPTH_INVERTED;
 diff --git a/port/polaris/enhanced/fsr3/shader_recipes.h b/port/polaris/enhanced/fsr3/shader_recipes.h
-index 9c38741a..148dd0c1 100644
+index 9c38741af..148dd0c19 100644
 --- a/port/polaris/enhanced/fsr3/shader_recipes.h
 +++ b/port/polaris/enhanced/fsr3/shader_recipes.h
 @@ -44,7 +44,7 @@ inline bool half_history_pass(unsigned pass) {
@@ -2439,7 +2439,7 @@ index 9c38741a..148dd0c1 100644
      "prepare_inputs",
      "luma_pyramid",
 diff --git a/port/polaris/enhanced/fsr3/test_prepare_sdk.py b/port/polaris/enhanced/fsr3/test_prepare_sdk.py
-index ca0fc425..1e1cbefa 100644
+index ca0fc425b..1e1cbefaa 100644
 --- a/port/polaris/enhanced/fsr3/test_prepare_sdk.py
 +++ b/port/polaris/enhanced/fsr3/test_prepare_sdk.py
 @@ -114,6 +114,21 @@ class PrepareSdkTest(unittest.TestCase):
@@ -2465,7 +2465,7 @@ index ca0fc425..1e1cbefa 100644
          (self.gpu / "fixture.h").write_text(')fsrsdk"', encoding="utf-8")
          with self.assertRaisesRegex(ValueError, "delimiter"):
 diff --git a/port/polaris/enhanced/lighting/probes.glsl b/port/polaris/enhanced/lighting/probes.glsl
-index c889f7e1..dd634d6c 100644
+index c889f7e18..dd634d6c7 100644
 --- a/port/polaris/enhanced/lighting/probes.glsl
 +++ b/port/polaris/enhanced/lighting/probes.glsl
 @@ -8,6 +8,8 @@ uniform sampler2D probe_depth_ranges;
@@ -2623,7 +2623,7 @@ index c889f7e1..dd634d6c 100644
  }
 +#endif
 diff --git a/port/polaris/enhanced/lighting/spatial_link_tiles.cpp b/port/polaris/enhanced/lighting/spatial_link_tiles.cpp
-index c057bbd7..70286391 100644
+index c057bbd7b..702863911 100644
 --- a/port/polaris/enhanced/lighting/spatial_link_tiles.cpp
 +++ b/port/polaris/enhanced/lighting/spatial_link_tiles.cpp
 @@ -39,6 +39,41 @@ constexpr unsigned kPagesPerWindow = kWindowBytes / kPageBytes;
@@ -2677,7 +2677,7 @@ index c057bbd7..70286391 100644
  }  // namespace
  
 diff --git a/port/polaris/enhanced/renderer/material_runtime.cpp b/port/polaris/enhanced/renderer/material_runtime.cpp
-index 7b10ecfe..7561e906 100644
+index 7b10ecfec..7561e9064 100644
 --- a/port/polaris/enhanced/renderer/material_runtime.cpp
 +++ b/port/polaris/enhanced/renderer/material_runtime.cpp
 @@ -197,6 +197,16 @@ std::size_t MaterialRuntime::binding_index(std::uint32_t model, int material) co
@@ -2698,7 +2698,7 @@ index 7b10ecfe..7561e906 100644
              std::lower_bound(first, last, material, [](const BindingSlot& slot, int sought) {
                  return slot.material < sought;
 diff --git a/port/polaris/enhanced/renderer/scene_shader_recipes.cpp b/port/polaris/enhanced/renderer/scene_shader_recipes.cpp
-index bbe5b431..55ec2f1c 100644
+index bbe5b431f..55ec2f1c8 100644
 --- a/port/polaris/enhanced/renderer/scene_shader_recipes.cpp
 +++ b/port/polaris/enhanced/renderer/scene_shader_recipes.cpp
 @@ -42,6 +42,11 @@ scene::SceneShaderInputs mesh_inputs(
@@ -2714,7 +2714,7 @@ index bbe5b431..55ec2f1c 100644
      if (input.bake_probe_modes) {
          auto lean = options;
 diff --git a/port/polaris/enhanced/renderer/shaders/gtao_evaluate.comp b/port/polaris/enhanced/renderer/shaders/gtao_evaluate.comp
-index 2087f0d7..26c385d0 100644
+index 2087f0d78..26c385d06 100644
 --- a/port/polaris/enhanced/renderer/shaders/gtao_evaluate.comp
 +++ b/port/polaris/enhanced/renderer/shaders/gtao_evaluate.comp
 @@ -69,6 +69,23 @@ float horizon_depth(inout ivec2 tap, float distance_pixels) {
@@ -2807,7 +2807,7 @@ index 2087f0d7..26c385d0 100644
              previousDistance = distancePixels;
          }
 diff --git a/port/polaris/enhanced/renderer/shaders/water.glsl b/port/polaris/enhanced/renderer/shaders/water.glsl
-index c969d11d..3c6cf1d7 100644
+index c969d11d4..3c6cf1d7c 100644
 --- a/port/polaris/enhanced/renderer/shaders/water.glsl
 +++ b/port/polaris/enhanced/renderer/shaders/water.glsl
 @@ -224,7 +224,14 @@ vec3 effect_material(vec3 painted) {
@@ -2838,7 +2838,7 @@ index c969d11d..3c6cf1d7 100644
      // eddies visible without inventing extra mesh displacement.
      vec2 gradient=gradients.xy+gradients.zw*.045;
 diff --git a/port/polaris/enhanced/renderer/shaders/water_window.glsl b/port/polaris/enhanced/renderer/shaders/water_window.glsl
-index 90d90de2..147bbacd 100644
+index 90d90de2c..147bbacdf 100644
 --- a/port/polaris/enhanced/renderer/shaders/water_window.glsl
 +++ b/port/polaris/enhanced/renderer/shaders/water_window.glsl
 @@ -21,21 +21,57 @@ float water_sim_fade(vec2 p,int body) {
@@ -2943,7 +2943,7 @@ index 90d90de2..147bbacd 100644
 +    return vec4(right.x-left.x,top.x-bottom.x,right.w-left.w,top.w-bottom.w)/(2.*dx);
 +}
 diff --git a/port/polaris/enhanced/renderer/texture_upscale.cpp b/port/polaris/enhanced/renderer/texture_upscale.cpp
-index 76e6fe3f..62774a0c 100644
+index 76e6fe3f4..62774a0c7 100644
 --- a/port/polaris/enhanced/renderer/texture_upscale.cpp
 +++ b/port/polaris/enhanced/renderer/texture_upscale.cpp
 @@ -9,6 +9,7 @@
@@ -3076,7 +3076,7 @@ index 76e6fe3f..62774a0c 100644
  
  void TextureUpscaler::release() {
 diff --git a/port/polaris/enhanced/renderer/texture_upscale.h b/port/polaris/enhanced/renderer/texture_upscale.h
-index c37bf802..f93ae060 100644
+index c37bf8020..f93ae060f 100644
 --- a/port/polaris/enhanced/renderer/texture_upscale.h
 +++ b/port/polaris/enhanced/renderer/texture_upscale.h
 @@ -9,6 +9,7 @@
@@ -3143,7 +3143,7 @@ index c37bf802..f93ae060 100644
  };
  }  // namespace openrac::enhanced
 diff --git a/port/polaris/enhanced/tests/water_sampling_gpu.cpp b/port/polaris/enhanced/tests/water_sampling_gpu.cpp
-index eaa6f155..0eb0f565 100644
+index eaa6f1551..0eb0f565e 100644
 --- a/port/polaris/enhanced/tests/water_sampling_gpu.cpp
 +++ b/port/polaris/enhanced/tests/water_sampling_gpu.cpp
 @@ -41,6 +41,75 @@ double reference(const std::array<Cell, kCount>& image, double x, double y) {
@@ -3231,7 +3231,7 @@ index eaa6f155..0eb0f565 100644
  }
  }  // namespace openrac::test::water
 diff --git a/port/polaris/enhanced/tools/baker/sources/activation.h b/port/polaris/enhanced/tools/baker/sources/activation.h
-index 97a3a362..104e2c09 100644
+index 97a3a3621..104e2c096 100644
 --- a/port/polaris/enhanced/tools/baker/sources/activation.h
 +++ b/port/polaris/enhanced/tools/baker/sources/activation.h
 @@ -27,7 +27,7 @@ bool bake_identity_supported(std::string_view game, std::string_view version);
@@ -3244,7 +3244,7 @@ index 97a3a362..104e2c09 100644
  
  // The lighting inputs a bake is made for; the runtime checks a bake against them.
 diff --git a/port/polaris/enhanced/viewer/scene_lighting.cpp b/port/polaris/enhanced/viewer/scene_lighting.cpp
-index 8dd9aa2c..37f80325 100644
+index 8dd9aa2c6..37f803254 100644
 --- a/port/polaris/enhanced/viewer/scene_lighting.cpp
 +++ b/port/polaris/enhanced/viewer/scene_lighting.cpp
 @@ -85,6 +85,10 @@ std::optional<shader_sources::Options> game_light_options() {
@@ -3259,7 +3259,7 @@ index 8dd9aa2c..37f80325 100644
      const auto options = game_light_options();
  
 diff --git a/port/polaris/enhanced/viewer/scene_lighting.h b/port/polaris/enhanced/viewer/scene_lighting.h
-index daace024..d6f14d46 100644
+index daace024c..d6f14d465 100644
 --- a/port/polaris/enhanced/viewer/scene_lighting.h
 +++ b/port/polaris/enhanced/viewer/scene_lighting.h
 @@ -55,6 +55,7 @@ public:
@@ -3271,7 +3271,7 @@ index daace024..d6f14d46 100644
      std::string game_light_fragment(std::string source) const override;
      bool game_light_only() const override;
 diff --git a/port/polaris/enhanced/viewer/shader_sources.cpp b/port/polaris/enhanced/viewer/shader_sources.cpp
-index 9903cd95..7bb07604 100644
+index 9903cd959..7bb076040 100644
 --- a/port/polaris/enhanced/viewer/shader_sources.cpp
 +++ b/port/polaris/enhanced/viewer/shader_sources.cpp
 @@ -177,6 +177,11 @@ std::string mesh_vertex(std::string source, const Options& options) {
@@ -3287,7 +3287,7 @@ index 9903cd95..7bb07604 100644
      source = hero_fragment(probe_mesh_fragment(std::move(source), options), options);
  
 diff --git a/port/polaris/enhanced/viewer/shader_sources.h b/port/polaris/enhanced/viewer/shader_sources.h
-index 84ca0a9c..07dcfe5d 100644
+index 84ca0a9c2..07dcfe5df 100644
 --- a/port/polaris/enhanced/viewer/shader_sources.h
 +++ b/port/polaris/enhanced/viewer/shader_sources.h
 @@ -30,6 +30,8 @@ std::string probe_early_fragment(std::string source, const Options& options);
@@ -3300,7 +3300,7 @@ index 84ca0a9c..07dcfe5d 100644
  std::string motion_fragment(std::string source, const Options& options);
  std::string early_fragment(std::string source, const Options& options);
 diff --git a/port/polaris/enhanced/viewer/shaders/early_lighting.comp b/port/polaris/enhanced/viewer/shaders/early_lighting.comp
-index e50d500b..588233bc 100644
+index e50d500b9..588233bcd 100644
 --- a/port/polaris/enhanced/viewer/shaders/early_lighting.comp
 +++ b/port/polaris/enhanced/viewer/shaders/early_lighting.comp
 @@ -147,6 +147,9 @@ void main() {
@@ -3322,7 +3322,7 @@ index e50d500b..588233bc 100644
 +                            | ((blocked & 1u) << 18u) | ((blocked >> 1u) << 30u);
  }
 diff --git a/port/polaris/enhanced/viewer/shaders/early_lighting.glsl b/port/polaris/enhanced/viewer/shaders/early_lighting.glsl
-index 09148a4a..ac76eace 100644
+index 09148a4ae..ac76eace6 100644
 --- a/port/polaris/enhanced/viewer/shaders/early_lighting.glsl
 +++ b/port/polaris/enhanced/viewer/shaders/early_lighting.glsl
 @@ -51,6 +51,14 @@ vec3 gameplay_rim(vec3 indirect, vec3 normal_view, vec3 toward_camera) {
@@ -3378,7 +3378,7 @@ index 09148a4a..ac76eace 100644
              hero_visibility = shadows.y;
              cloudy_sun = shadows.z;
 diff --git a/port/polaris/enhanced/viewer/shaders/early_upscale.comp b/port/polaris/enhanced/viewer/shaders/early_upscale.comp
-index 04872469..afe39c33 100644
+index 048724699..afe39c338 100644
 --- a/port/polaris/enhanced/viewer/shaders/early_upscale.comp
 +++ b/port/polaris/enhanced/viewer/shaders/early_upscale.comp
 @@ -74,6 +74,7 @@ void upscale_reconstruct(
@@ -3410,7 +3410,7 @@ index 04872469..afe39c33 100644
 +    );
  }
 diff --git a/port/polaris/features/scene/level_group_draw.cpp b/port/polaris/features/scene/level_group_draw.cpp
-index fa2ff71d..3444fc3f 100644
+index fa2ff71df..3444fc3fd 100644
 --- a/port/polaris/features/scene/level_group_draw.cpp
 +++ b/port/polaris/features/scene/level_group_draw.cpp
 @@ -94,6 +94,13 @@ void LevelScene::draw_visible_group(VisibleLayer& drawn, VisibleStep& step, std:
@@ -3428,7 +3428,7 @@ index fa2ff71d..3444fc3f 100644
  
      // Count the groups let through when profiling.
 diff --git a/port/polaris/features/scene/level_layer_draw.cpp b/port/polaris/features/scene/level_layer_draw.cpp
-index 43aa753b..3ebdf5a6 100644
+index 43aa753bd..3ebdf5a68 100644
 --- a/port/polaris/features/scene/level_layer_draw.cpp
 +++ b/port/polaris/features/scene/level_layer_draw.cpp
 @@ -4,6 +4,7 @@
@@ -3508,7 +3508,7 @@ index 43aa753b..3ebdf5a6 100644
      program.set("gameplay_rim_lift", m_gameplay_rim_lift[0], m_gameplay_rim_lift[1]);
      program.set("glow_split", step.moby_step.glow_split);
 diff --git a/port/polaris/features/scene/level_layer_internal.h b/port/polaris/features/scene/level_layer_internal.h
-index 623660b3..c20956ba 100644
+index 623660b36..c20956baf 100644
 --- a/port/polaris/features/scene/level_layer_internal.h
 +++ b/port/polaris/features/scene/level_layer_internal.h
 @@ -344,6 +344,8 @@ struct LevelScene::VisibleStep {
@@ -3521,7 +3521,7 @@ index 623660b3..c20956ba 100644
  
  // One group drawn in a step: its instances and the run of primitives being joined.
 diff --git a/port/polaris/features/scene/level_lighting.h b/port/polaris/features/scene/level_lighting.h
-index 5b4b771d..79b55b50 100644
+index 5b4b771d1..79b55b500 100644
 --- a/port/polaris/features/scene/level_lighting.h
 +++ b/port/polaris/features/scene/level_lighting.h
 @@ -44,6 +44,10 @@ public:
@@ -3536,7 +3536,7 @@ index 5b4b771d..79b55b50 100644
      // or floating code; empty when the lighting has no such form.
      [[nodiscard]] virtual std::string game_light_vertex(std::string) const { return {}; }
 diff --git a/port/polaris/features/scene/level_upload.cpp b/port/polaris/features/scene/level_upload.cpp
-index 1d1c0449..27d9424a 100644
+index 1d1c04496..27d9424ae 100644
 --- a/port/polaris/features/scene/level_upload.cpp
 +++ b/port/polaris/features/scene/level_upload.cpp
 @@ -738,6 +738,11 @@ bool LevelScene::build_scene_shaders(std::string& error) {
@@ -3552,7 +3552,7 @@ index 1d1c0449..27d9424a 100644
  
      // The early fragment shader is built only when the lighting supports the early pass.
 diff --git a/port/polaris/features/scene/shader_recipes.h b/port/polaris/features/scene/shader_recipes.h
-index 201ce253..1c5a8e47 100644
+index 201ce2538..1c5a8e478 100644
 --- a/port/polaris/features/scene/shader_recipes.h
 +++ b/port/polaris/features/scene/shader_recipes.h
 @@ -27,10 +27,34 @@ struct SceneShaderInputs {
@@ -3655,7 +3655,7 @@ index 201ce253..1c5a8e47 100644
  
      solid.insert(solid.find('\n') + 1, "#define OPENRAC_SOLID 1\n");
 diff --git a/port/polaris/shaders/viewer/mesh.frag b/port/polaris/shaders/viewer/mesh.frag
-index c0fa5425..f3d6c621 100644
+index c0fa54255..f3d6c621c 100644
 --- a/port/polaris/shaders/viewer/mesh.frag
 +++ b/port/polaris/shaders/viewer/mesh.frag
 @@ -571,6 +571,38 @@ vec3 standard_surface(vec3 diffuse, vec3 albedo, vec3 indirect, vec3 n, vec3 tow
@@ -3751,7 +3751,7 @@ index c0fa5425..f3d6c621 100644
              alpha = c.a;
              additive_effect = effect_additive != 0;
 diff --git a/port/polaris/shaders/viewer/mesh.vert b/port/polaris/shaders/viewer/mesh.vert
-index ce52a1e9..060f0c22 100644
+index ce52a1e9b..060f0c227 100644
 --- a/port/polaris/shaders/viewer/mesh.vert
 +++ b/port/polaris/shaders/viewer/mesh.vert
 @@ -32,7 +32,7 @@ layout(location = 12) in float light_slot;
@@ -3841,7 +3841,7 @@ index ce52a1e9..060f0c22 100644
      if (metal_pass != 0) {
          // A separate pane uses its actual depth and only the instance's fade.
 diff --git a/port/runtime/memory.cpp b/port/runtime/memory.cpp
-index 837b51f2..e86d5ee0 100644
+index 837b51f21..e86d5ee0f 100644
 --- a/port/runtime/memory.cpp
 +++ b/port/runtime/memory.cpp
 @@ -38,6 +38,9 @@
@@ -3906,7 +3906,7 @@ index 837b51f2..e86d5ee0 100644
  
  namespace {
 diff --git a/port/tests/renderer_textures_pin_test.cpp b/port/tests/renderer_textures_pin_test.cpp
-index 7584c834..8edbdd18 100644
+index 7584c834f..8edbdd18c 100644
 --- a/port/tests/renderer_textures_pin_test.cpp
 +++ b/port/tests/renderer_textures_pin_test.cpp
 @@ -719,6 +719,44 @@ void test_passing_images() {
