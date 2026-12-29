@@ -543,7 +543,7 @@ bool set_enabled(const Paths& paths, const Version& v, bool on, const char* pres
     static const char* const classic[15] = {"100", "off", "1", "medium", "soft", "low", "0", "normal", "low", "0", "0", "0", "1", "0", "normal"};
     static const char* const balanced[15] = {"100", "balanced", "1", "medium", "soft", "performance", "1", "edge-aware", "medium", "1", "0", "1", "1", "1", "normal"};
     std::string text = ini::with_value(files::read(paths.settings(v)).value_or(""), "enhanced_rendering", on ? "1" : "0");
-    if (preset) for (int i = 0; i < 15; i++) if (std::strcmp(keys[i], "motion_blur") != 0) text = ini::with_value(text, keys[i], (std::strcmp(preset, "classic") == 0 ? classic : balanced)[i]);
+    if (preset) for (int i = 0; i < 15; i++) if (std::strcmp(keys[i], "motion_blur") != 0 && std::strcmp(keys[i], "render_scale") != 0) text = ini::with_value(text, keys[i], (std::strcmp(preset, "classic") == 0 ? classic : balanced)[i]);
     return files::write_whole(paths.settings(v), text, error);
 }
 

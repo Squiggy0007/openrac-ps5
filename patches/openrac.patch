@@ -407,7 +407,7 @@ index d0a74f00..d6fe4d0a 100644
      return 0;
  #endif
 diff --git a/port/game/common/debug/capture.cpp b/port/game/common/debug/capture.cpp
-index a06c5992..93bc2f24 100644
+index a06c5992..f84b3f7a 100644
 --- a/port/game/common/debug/capture.cpp
 +++ b/port/game/common/debug/capture.cpp
 @@ -7,6 +7,7 @@
@@ -434,7 +434,7 @@ index a06c5992..93bc2f24 100644
  #include "polaris/features/scene/stb_extra.h"
  #include "polaris/gpu/device.h"
  #include "program/file_places.h"
-@@ -83,10 +86,32 @@ struct Capture {
+@@ -83,10 +86,34 @@ struct Capture {
      int pass_sampling = 0;            // one frame in this many split to time its passes; 0 none
  };
  
@@ -442,6 +442,8 @@ index a06c5992..93bc2f24 100644
 +// than a tick, kept apart so that taking one (it stops a frame) disturbs little of what is measured.
 +constexpr int kMostPictures = 8;
 +constexpr double kPictureGapS = 3.0;
++// And one this long after the last where nothing was slow: a recording may be made to show a fault.
++constexpr double kPictureQuietS = 6.0;
 +constexpr int kPictureWidth = 960;
 +
 +struct Pictures {
@@ -467,7 +469,7 @@ index a06c5992..93bc2f24 100644
  
  // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
  
-@@ -208,6 +233,9 @@ constexpr SweepStep kSweep[] = {
+@@ -208,6 +235,9 @@ constexpr SweepStep kSweep[] = {
      {"as set, blended passes with probe light (blended-early-light off)",
       [](settings::Settings&) {},
       renderer::render_opt::Opt::BlendedEarlyLight},
@@ -477,7 +479,7 @@ index a06c5992..93bc2f24 100644
      {"as set, motion blur flood at full size (motion-blur-half-flood off)",
       [](settings::Settings&) {},
       renderer::render_opt::Opt::MotionBlurHalfFlood},
-@@ -519,6 +547,14 @@ void begin_capture(const Shown& shown, double seconds, std::string path) {
+@@ -519,6 +549,14 @@ void begin_capture(const Shown& shown, double seconds, std::string path) {
          g_capture.pass_sampling = kPassSampling;
      }
  
@@ -492,7 +494,7 @@ index a06c5992..93bc2f24 100644
      stats::set_pass_sampling(g_capture.pass_sampling);
      effects_dump::arm(true);  // snapshots of effects and the game's notes (effects_dump.h)
      sampler::start();         // where the window and render threads' time goes (common/sampler.h)
-@@ -598,6 +634,21 @@ void add_system_lines(perf_capture::Context& ctx) {
+@@ -598,6 +636,21 @@ void add_system_lines(perf_capture::Context& ctx) {
      add_line(
          ctx, "build", std::format("OpenRAC {} ({})", build_info::version(), build_info::commit())
      );
@@ -514,7 +516,7 @@ index a06c5992..93bc2f24 100644
      add_line(ctx, "system", system_info::os());
      add_line(
          ctx, "processor", std::format("{}, {} memory", system_info::cpu(), system_info::memory())
-@@ -815,6 +866,12 @@ perf_capture::Context context(const Shown& shown) {
+@@ -815,6 +868,12 @@ perf_capture::Context context(const Shown& shown) {
          std::format("{}tile-based GPU, {}", vk::tile_based() ? "" : "not a ", pass_timing_text())
      );
      add_sweep_lines(ctx);
@@ -527,7 +529,7 @@ index a06c5992..93bc2f24 100644
      const stats::ProcessMemory memory = stats::process_memory();
  
      add_line(
-@@ -893,6 +950,26 @@ bool write_zip(
+@@ -893,6 +952,26 @@ bool write_zip(
          );
      }
  
@@ -554,7 +556,7 @@ index a06c5992..93bc2f24 100644
      std::string error;
      const std::filesystem::path zip = dir / (base + ".zip");
  
-@@ -1224,6 +1301,97 @@ void step_sweep() {
+@@ -1224,6 +1303,103 @@ void step_sweep() {
  
  }  // namespace
  
@@ -596,7 +598,13 @@ index a06c5992..93bc2f24 100644
 +        }
 +    }
 +
-+    return false;
++    // Nothing slow for a while.
++    if (now - g_pictures.last_s >= kPictureQuietS) {
++        g_pictures.slow_ms = 0.0;
++        g_pictures.wanted = true;
++    }
++
++    return g_pictures.wanted;
 +}
 +
 +void capture_picture(std::span<const std::uint8_t> rgba, int width, int height) {
@@ -633,8 +641,8 @@ index a06c5992..93bc2f24 100644
 +    g_pictures.last_s = now;
 +    g_pictures.wanted = false;
 +    g_pictures.told.push_back(
-+        g_pictures.taken == 1
-+            ? std::format("1 at {:.1f} s: the start", now)
++        g_pictures.taken == 1 || g_pictures.slow_ms <= 0.0
++            ? std::format("{} at {:.1f} s, tick {}", g_pictures.taken, now, s.tick)
 +            : std::format("{} at {:.1f} s, tick {}: gpu {:.1f} ms", g_pictures.taken, now, s.tick, g_pictures.slow_ms)
 +    );
 +    stats::gauge("picture taken", g_pictures.taken);
@@ -1278,10 +1286,10 @@ index 9f7d533b..57f00a19 100644
  #else
      parts.device = taunter::make_miniaudio_device(plays_to_nobody());
 diff --git a/port/game/common/settings.cpp b/port/game/common/settings.cpp
-index ed95ae21..aaae9158 100644
+index ed95ae21..90c0f1a5 100644
 --- a/port/game/common/settings.cpp
 +++ b/port/game/common/settings.cpp
-@@ -137,12 +137,20 @@ constexpr PresetValues kPresets[] = {
+@@ -137,12 +137,24 @@ constexpr PresetValues kPresets[] = {
       true},
  };
  
@@ -1289,8 +1297,12 @@ index ed95ae21..aaae9158 100644
 +// choice there, which picking a preset does not turn on again.
 +#if defined(OPENRAC_PS5)
 +constexpr bool kPresetsLeaveMotionBlur = true;
++// So are the render scale and the draw distance, which are chosen on another page of the menu: put back
++// by a preset, they looked as if they had not been saved.
++constexpr bool kPresetsLeavePicture = true;
 +#else
 +constexpr bool kPresetsLeaveMotionBlur = false;
++constexpr bool kPresetsLeavePicture = false;
 +#endif
 +
  // Returns whether `settings` has the preset's options other than the render scale and detail.
@@ -1303,7 +1315,16 @@ index ed95ae21..aaae9158 100644
             && settings.texture_filter == values.textures
             && settings.bounced_light == values.bounced_light
             && settings.agx_preview == values.colour_correction
-@@ -209,7 +217,11 @@ void Settings::apply_enhanced_preset(EnhancedPreset preset) {
+@@ -204,12 +216,19 @@ void Settings::apply_enhanced_preset(EnhancedPreset preset) {
+ 
+     const PresetValues& values = kPresets[static_cast<int>(preset)];
+ 
+-    render_scale = values.render_scale;
++    if (!kPresetsLeavePicture) {
++        render_scale = values.render_scale;
++    }
++
+     temporal_quality = values.temporal;
      shadow_quality = values.shadows;
      shadow_filter = values.shadow_filter;
      gtao_settings.quality = values.occlusion;
@@ -1316,6 +1337,28 @@ index ed95ae21..aaae9158 100644
      texture_filter = values.textures;
      effects_detail = values.detail;
      bounced_light = values.bounced_light;
+@@ -218,7 +237,7 @@ void Settings::apply_enhanced_preset(EnhancedPreset preset) {
+     modern_water = values.water;
+     reflection_probes = values.reflections;
+ 
+-    if (preset == EnhancedPreset::Classic) {
++    if (preset == EnhancedPreset::Classic && !kPresetsLeavePicture) {
+         draw_distance = 100;
+     }
+ 
+@@ -237,9 +256,10 @@ EnhancedPreset Settings::enhanced_preset() const {
+ 
+         // A preset matches only when every option it sets is as it sets it.
+         const bool distance_matches =
+-            n != static_cast<int>(EnhancedPreset::Classic) || original_draw_distance();
++            kPresetsLeavePicture || n != static_cast<int>(EnhancedPreset::Classic)
++            || original_draw_distance();
+ 
+-        if (render_scale == values.render_scale && effects_detail == values.detail
++        if ((kPresetsLeavePicture || render_scale == values.render_scale) && effects_detail == values.detail
+             && distance_matches && matches_preset_quality(*this, values)) {
+             return static_cast<EnhancedPreset>(n);
+         }
 diff --git a/port/game/common/settings.h b/port/game/common/settings.h
 index 227ea259..41cb483b 100644
 --- a/port/game/common/settings.h

@@ -1,5 +1,2 @@
-- All games, enhanced graphics: grass, glass and explosions work out bounced light at their corners instead of in every pixel wherever the corners agree. They cost the graphics chip much less up close. In-game menu, Developer: "Quick see-through lighting" switches it off to compare.
-- All games: a frame that is ready just before the picture changes is seen in time, so fewer frames show late.
-- All games: texture sharpening has 256 MB instead of 64, so a view's surfaces are all sharpened, not whichever came first.
-- All games: effect images that change all the time are let go. They were kept for as long as the game ran.
-- All games: less work for FSR, corner shading and the processor, and loading uses the PS5's 13 processor threads instead of counting 16.
+- Picking Classic, Balanced or Cinematic, or switching Enhanced graphics on in the launcher, no longer puts the render scale and draw distance back.
+- Diagnostics recordings take a picture now and then even when nothing is slow, to show a fault.
