@@ -910,6 +910,28 @@ index c6b908a0..9921a90e 100644
  }
  
  }  // namespace
+diff --git a/port/game/common/frontend/moby_models.cpp b/port/game/common/frontend/moby_models.cpp
+index 2deeaddf..2ab7fa3b 100644
+--- a/port/game/common/frontend/moby_models.cpp
++++ b/port/game/common/frontend/moby_models.cpp
+@@ -737,6 +737,17 @@ void MobyReader::place_by_own_camera(DrawnMoby& d) const {
+             // picture's sides (mesh.vert), where those parked beside the screen stay unseen. A
+             // model with a window of its own (GameProfile::model_window) may stand beside it.
+             d.instance.moby_light[3] = 2.0f;
++
++            // Ratchet & Clank's vendor: its own moby, lit by the level's sets, becomes the menu's
++            // frames. The menu's other mobys have set 14, made for them. Enhanced lights the vendor
++            // in the world by its probes, so the level's set, golden in some, changed the frames'
++            // colour as the menu opened and back as it closed: there it lights them without its hue.
++            constexpr int kMenuLightSet = 14;
++
++            if (g->render.level.game == "rac1"
++                && (static_cast<int>(d.instance.moby_light[0]) & 15) != kMenuLightSet) {
++                d.instance.moby_light[3] = 3.0f;
++            }
+         }
+ 
+         // A moby of another camera's space is never culled with the world's.
 diff --git a/port/game/common/frontend/particles.cpp b/port/game/common/frontend/particles.cpp
 index 2a1e32a3..7d03d360 100644
 --- a/port/game/common/frontend/particles.cpp
@@ -3729,9 +3751,18 @@ index c0fa5425..f3d6c621 100644
              alpha = c.a;
              additive_effect = effect_additive != 0;
 diff --git a/port/polaris/shaders/viewer/mesh.vert b/port/polaris/shaders/viewer/mesh.vert
-index ce52a1e9..f370810c 100644
+index ce52a1e9..060f0c22 100644
 --- a/port/polaris/shaders/viewer/mesh.vert
 +++ b/port/polaris/shaders/viewer/mesh.vert
+@@ -32,7 +32,7 @@ layout(location = 12) in float light_slot;
+ layout(location = 13) in float lights;
+ #if !defined(OPENRAC_STATIC_COLOUR)
+ layout(location = 14) in vec4
+-    moby_light;  // set 0, set 1, cross-fade; -1 authored light, 1 world, 2 UI
++    moby_light;  // set 0, set 1, cross-fade; -1 authored light, 1 world, 2 UI, 3 UI without hue
+ #endif
+ #if !defined(OPENRAC_STATIC_COLOUR)
+ layout(location = 15) in vec4 moby_ambient;  // ambient RGB / 128; w: 1 + glow RGB (mode 0x10), else 0
 @@ -133,6 +133,18 @@ out vec3 v_emission_colour;
  // when the camera stood by a wall.
  out vec2 v_fog_w;
@@ -3760,7 +3791,20 @@ index ce52a1e9..f370810c 100644
  void main() {
      vec4 p = vec4(position, 1.0);
      vec3 n = normal;
-@@ -438,6 +452,35 @@ void main() {
+@@ -402,6 +416,12 @@ void main() {
+             vec3 dp = moby_point_lights[2 * point + 1].xyz;
+             lit += moby_point_lights[2 * point].rgb * max(dot(-dp, nw), 0.0);
+         }
++#ifdef OPENRAC_ENHANCED_RENDERING
++        // A menu's moby that the probes lit in the world a moment ago: as bright, without the hue.
++        if (moby_light.w > 2.5 && probe_mode != 0) {
++            lit = vec3(dot(lit, vec3(0.2126, 0.7152, 0.0722)));
++        }
++#endif
+         v_colour = vec4(min(lit * vertex_colour.rgb, vec3(255.0 / 128.0)), vertex_colour.a) * tint;
+ #ifdef OPENRAC_ENHANCED_RENDERING
+         // The moby's own light A is its sun: the multiplier and the tint scale both parts alike.
+@@ -438,6 +458,35 @@ void main() {
          v_key_share = key_light_share(world_key_light(nw) * tint.rgb, v_colour.rgb);
      }
  #endif
