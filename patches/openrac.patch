@@ -2623,6 +2623,27 @@ index c057bbd7..70286391 100644
  
  }  // namespace
  
+diff --git a/port/polaris/enhanced/renderer/material_runtime.cpp b/port/polaris/enhanced/renderer/material_runtime.cpp
+index 7b10ecfe..7561e906 100644
+--- a/port/polaris/enhanced/renderer/material_runtime.cpp
++++ b/port/polaris/enhanced/renderer/material_runtime.cpp
+@@ -197,6 +197,16 @@ std::size_t MaterialRuntime::binding_index(std::uint32_t model, int material) co
+         const auto first = m_binding_slots.begin() + range.first;
+         const auto last = first + range.count;
+ 
++        // A model's slots are most often numbered without gaps: the sought one's place is known.
++        if (range.count > 0) {
++            const std::int64_t at = std::int64_t{material} - first->material;
++
++            if (at >= 0 && at < static_cast<std::int64_t>(range.count)
++                && first[static_cast<std::ptrdiff_t>(at)].material == material) {
++                return first[static_cast<std::ptrdiff_t>(at)].index;
++            }
++        }
++
+         const auto found =
+             std::lower_bound(first, last, material, [](const BindingSlot& slot, int sought) {
+                 return slot.material < sought;
 diff --git a/port/polaris/enhanced/renderer/shaders/water.glsl b/port/polaris/enhanced/renderer/shaders/water.glsl
 index c969d11d..3c6cf1d7 100644
 --- a/port/polaris/enhanced/renderer/shaders/water.glsl
@@ -2759,6 +2780,48 @@ index 90d90de2..147bbacd 100644
 +    curvature=(4.*wave.x-left.x-right.x-bottom.x-top.x)/(dx*dx);
 +    return vec4(right.x-left.x,top.x-bottom.x,right.w-left.w,top.w-bottom.w)/(2.*dx);
 +}
+diff --git a/port/polaris/enhanced/renderer/texture_upscale.cpp b/port/polaris/enhanced/renderer/texture_upscale.cpp
+index 76e6fe3f..bf66637b 100644
+--- a/port/polaris/enhanced/renderer/texture_upscale.cpp
++++ b/port/polaris/enhanced/renderer/texture_upscale.cpp
+@@ -125,6 +125,13 @@ bool TextureUpscaler::reserve(std::size_t bytes, std::uint64_t frame) {
+         return false;
+     }
+ 
++    // The cache was already found full of textures in use this frame, for one no larger: nothing
++    // comes free before the next frame, and looking through every entry again, for each such texture
++    // of each draw, was the costliest single thing the render thread did.
++    if (m_full_frame == frame && m_full_cache_bytes == m_cache_bytes && bytes >= m_full_bytes) {
++        return false;
++    }
++
+     // Keep recently used colours to avoid rebuilding an oversized working set each frame.
+     while (m_cache_bytes + bytes > kCacheBudget) {
+         Entry* oldest = nullptr;
+@@ -144,6 +151,9 @@ bool TextureUpscaler::reserve(std::size_t bytes, std::uint64_t frame) {
+ 
+         // Nothing can be dropped, so there is no room.
+         if (!oldest) {
++            m_full_frame = frame;
++            m_full_cache_bytes = m_cache_bytes;
++            m_full_bytes = bytes;
+             return false;
+         }
+ 
+diff --git a/port/polaris/enhanced/renderer/texture_upscale.h b/port/polaris/enhanced/renderer/texture_upscale.h
+index c37bf802..4cfce797 100644
+--- a/port/polaris/enhanced/renderer/texture_upscale.h
++++ b/port/polaris/enhanced/renderer/texture_upscale.h
+@@ -71,5 +71,9 @@ private:
+     std::unordered_map<unsigned, Entry> m_cache;
+     std::size_t m_cache_bytes = 0;     // Bytes the cache holds.
+     std::uint64_t m_cache_builds = 0;  // Textures built.
++    // The last reserve() that found no room: its frame, the bytes the cache held, the bytes asked.
++    std::uint64_t m_full_frame = ~std::uint64_t{0};
++    std::size_t m_full_cache_bytes = 0;
++    std::size_t m_full_bytes = 0;
+ };
+ }  // namespace openrac::enhanced
 diff --git a/port/polaris/enhanced/tests/water_sampling_gpu.cpp b/port/polaris/enhanced/tests/water_sampling_gpu.cpp
 index eaa6f155..0eb0f565 100644
 --- a/port/polaris/enhanced/tests/water_sampling_gpu.cpp
@@ -2889,6 +2952,40 @@ index 44d5b90c..94a51886 100644
      // 64-character SHA-256 digest.
      const auto& game = data["game"].string();
  
+diff --git a/port/polaris/features/scene/level_layer_draw.cpp b/port/polaris/features/scene/level_layer_draw.cpp
+index 9ead80bc..22eb3ea4 100644
+--- a/port/polaris/features/scene/level_layer_draw.cpp
++++ b/port/polaris/features/scene/level_layer_draw.cpp
+@@ -454,6 +454,17 @@ const renderer::Shader* LevelScene::select_step_shader(
+     return selected;
+ }
+ 
++namespace {
++
++// True in the PlayStation 5 build.
++#if defined(OPENRAC_PS5)
++constexpr bool kPs5 = true;
++#else
++constexpr bool kPs5 = false;
++#endif
++
++}  // namespace
++
+ // The colour shader `step` draws with, from the frame's options; the baked probe fallback
+ // replaces the general and solid shaders with its own.
+ const renderer::Shader* LevelScene::choose_colour_shader(
+@@ -481,7 +492,10 @@ const renderer::Shader* LevelScene::choose_colour_shader(
+     // The cheaper probe light is selected within the static blended variants.
+     flags.fast_blended =
+         !fast_off && !m_sweep_translucent_full
+-        && renderer::render_opt::enabled(renderer::render_opt::Opt::ProbeFastBlended);
++        && (renderer::render_opt::enabled(renderer::render_opt::Opt::ProbeFastBlended)
++            // PS5: the mobys' see-through parts at every effects detail. Where one filled the
++            // screen, its two passes took half of the graphics chip's frame (8 of 16.7 ms).
++            || (kPs5 && mobys));
+     flags.static_translucent = !state.depth_prepass && !mobys && pass == 2
+                                && m_static_translucent.id() && !specialisation_off;
+     flags.early_blended =
 diff --git a/port/runtime/memory.cpp b/port/runtime/memory.cpp
 index 837b51f2..e86d5ee0 100644
 --- a/port/runtime/memory.cpp

@@ -1,6 +1,3 @@
-- Launcher: discs roll and grow as you scroll through the games, early ports say Ready to play as in OpenRAC's launcher (their page keeps the warning), and the logo's colour changes softly.
-- All games: particles are read while the frame before is still being drawn, so busy scenes drop fewer frames.
-- Motion blur is off unless you turn it on, and picking a preset no longer turns it on again.
-- All games: the shared renderer is built for the PS5's own processor.
-- Ratchet & Clank: the enhanced water on Novalis and Drek's Fleet takes less work for the same picture.
-- The app has a version number that consoles and ProsperoStore can compare.
+- All games, enhanced graphics: the search for room among the sharpened textures, the single costliest thing on the processor, is done once a frame instead of for every object. The picture is the same.
+- All games, enhanced graphics: see-through parts of characters and objects, and explosions, use a lighter lighting step, so they cost the graphics chip less when they fill the screen.
+- Build 29's launcher changes are in this build too: discs that roll as you scroll, and Ready to play for early ports.
