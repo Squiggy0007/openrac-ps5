@@ -1,7 +1,7 @@
 name: Build
 on:
   push: {branches: [main], paths-ignore: ['**.md']}
-  schedule: [{cron: '23 14 * * *'}]     # once a day: does a newer OpenRAC still build with ours? It is never published (publish)
+  schedule: [{cron: '23 14 * * *'}]     # once a day: does OpenRAC's newest release still build with ours? It is never published (publish)
   workflow_dispatch:
     inputs:
       openrac: {description: "OpenRAC commit or branch (empty: the pinned one)", default: ""}
@@ -19,7 +19,21 @@ jobs:
         run: |
           . ./pins.sh; pinned=$OPENRAC_COMMIT; c=$pinned; build=true
           head=$(git ls-remote https://github.com/OpenRAC/OpenRAC.git refs/heads/develop | cut -f1)
-          if [ "$EVENT" = schedule ]; then c=$head; [ "$c" = "$pinned" ] && build=false; fi
+          # The daily check: OpenRAC's newest Development or Stable release, when the pinned one lacks something of it.
+          # A release is a merge of develop, so what tells is whether it changes any file since the two parted.
+          if [ "$EVENT" = schedule ]; then
+            build=false; day() { gh api "repos/OpenRAC/OpenRAC/commits/$1" -q .commit.committer.date; }
+            for tags in 'launcher-dev-[0-9]*' 'launcher-v[0-9]*'; do
+              t=$(git ls-remote --tags --refs https://github.com/OpenRAC/OpenRAC.git "$tags" | sed 's#.*refs/tags/##' | sort -V | tail -1)
+              [ -n "$t" ] || continue
+              [[ "$(day "$t")" > "$(day "$pinned")" ]] || { echo "$t is older than the pinned OpenRAC" >> "$GITHUB_STEP_SUMMARY"; continue; }
+              n=$(gh api "repos/OpenRAC/OpenRAC/compare/$pinned...$t" -q '.files | length')
+              echo "$t: $n files newer than the pinned OpenRAC" >> "$GITHUB_STEP_SUMMARY"
+              if [ "$n" != 0 ]; then
+                c=$(git ls-remote https://github.com/OpenRAC/OpenRAC.git "refs/tags/$t" "refs/tags/$t^{}" | tail -1 | cut -f1); build=true; break
+              fi
+            done
+          fi
           if [ -n "$ASKED" ]; then c=$ASKED; fi
           if [ "$c" = develop ]; then c=$head; fi
           # A build of another OpenRAC than the pinned one is this version and a number: 22.151 comes after 22 and before 23.
