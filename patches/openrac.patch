@@ -3889,7 +3889,7 @@ index ca0fc425..1e1cbefa 100644
          (self.gpu / "fixture.h").write_text(')fsrsdk"', encoding="utf-8")
          with self.assertRaisesRegex(ValueError, "delimiter"):
 diff --git a/port/polaris/enhanced/lighting/probes.glsl b/port/polaris/enhanced/lighting/probes.glsl
-index c889f7e1..6e4c0693 100644
+index c889f7e1..dd634d6c 100644
 --- a/port/polaris/enhanced/lighting/probes.glsl
 +++ b/port/polaris/enhanced/lighting/probes.glsl
 @@ -8,6 +8,8 @@ uniform sampler2D probe_depth_ranges;
@@ -3917,15 +3917,21 @@ index c889f7e1..6e4c0693 100644
  
  vec2 probe_oct(vec3 n) {
      n /= abs(n.x) + abs(n.y) + abs(n.z);
-@@ -624,6 +628,36 @@ vec3 probe_surface_bias(vec3 normal, vec3 toward_camera) {
-     return probe_normal_bias * normal + probe_view_bias * probe_unit(toward_camera);
+@@ -149,6 +153,55 @@ float probe_visibility_weight(float distance, vec2 moments, vec2 ranges, bool sp
+     return mix(1.0, visibility * visibility * visibility, difference > 0.0);
  }
  
-+#ifndef OPENRAC_PROBE_VERTEX_STAGE
-+// The light of the grid's probes around `p`, whatever stands between: for a moving object where every
-+// probe is blocked. The bake knows the level as it began. A crate, a raised bridge or something that
-+// flies among the trees comes to places no surface of the bake was in, where each probe near it may
-+// look into a trunk or a wall; blocked meant no light at all, and the object turned black.
++// How much of the light around the last sample could be worked out: 1 where probes see the place, 0
++// where every one is blocked or behind the surface. The sample is dimmed by the same amount, so that
++// "dark here" (1, and little light) is told from "nothing known here" (0).
++float probe_found = 1.0;
++// The same for a light read from the early cache: the part no probe could tell (early_lighting.comp).
++float early_blocked = 0.0;
++
++// The light a moving object gets for the part no probe could tell. The bake knows the level as it
++// began. A crate, a raised bridge or something that flies among the trees comes to places no surface
++// of the bake was in, where each probe near it may look into a trunk or a wall; blocked meant no light
++// at all, and the object turned black. The probes blocked least count by far the most.
 +vec3 probe_open_light(vec3 p, vec3 n) {
 +    ivec3 cell;
 +    mp_vec3 fraction;
@@ -3936,25 +3942,106 @@ index c889f7e1..6e4c0693 100644
 +    float total = 0.0;
 +    for (int corner = 0; corner < 8; ++corner) {
 +        ivec3 high = probe_corner_offset(corner);
-+        ivec2 tile = probe_metadata_tile(cell + high);
-+        // A little of every corner, so that the one working probe of a cell is enough.
-+        float weight = probe_corner_weight(fraction, high) + 0.01;
-+        if (texelFetch(probe_metadata, tile, 0).w < 0.5) {
++        ivec3 at = cell + high;
++        ivec2 tile = probe_metadata_tile(at);
++        vec4 metadata = texelFetch(probe_metadata, tile, 0);
++        if (metadata.w < 0.5) {
 +            continue;
++        }
++        vec3 position = probe_origin + probe_world(vec3(at) * probe_spacing + metadata.xyz, probe_frame);
++        vec3 delta = p - position;
++        float distance = length(delta);
++        // A little of every corner, so that the one working probe of a cell is enough.
++        float weight = (probe_corner_weight(fraction, high) + 0.01) * probe_wrap_weight(delta, distance, n);
++        if (distance > 1e-6) {
++            vec2 moments = probe_depth_sample(tile, delta, atlas_extent);
++            vec2 ranges = texelFetch(probe_depth_ranges, tile, 0).xy;
++            weight *= probe_visibility_weight(distance, moments, ranges, true) + 0.001;
 +        }
 +        vec2 pixel = vec2(tile) * (probe_resolution + 2.0) + 1.0 + irradiance_offset;
 +        vec3 encoded = textureLod(probe_irradiance, pixel / atlas_extent, 0.0).rgb;
 +        light += pow(max(encoded, vec3(0.0)), vec3(2.5)) * weight;
 +        total += weight;
 +    }
-+    light /= max(total, 1e-6);
++    if (total <= 0.0) {
++        return vec3(0.08);  // No working probe: early lighting's neutral light.
++    }
++    light /= total;
 +    return light * light;
 +}
 +
+ // Keep the irradiance power decode FP32: half SFU/conversion overhead regresses GI passes.
+ bool sample_probe_sparse(
+     vec3 p,
+@@ -235,12 +288,14 @@ bool sample_probe_sparse(
+     // Occluded probes must not pull in brighter fallback lighting. Only
+     // missing probes affect cross-volume coverage blending.
+     if (total <= 1e-8) {
++        probe_found = 0.0;
+         irradiance = vec3(0.0);
+         return true;
+     }
+     irradiance /= total;
+     irradiance *= irradiance;  // Return to linear before visibility and volume fades.
+-    irradiance *= smoothstep(0.0, 0.1, total / facing_support);
++    probe_found = smoothstep(0.0, 0.1, total / facing_support);
++    irradiance *= probe_found;
+     return true;
+ }
+ 
+@@ -502,6 +557,7 @@ bool sample_probe_bricks(
+     if (coverage <= 0.0) return false;
+     if (active_lists == 0u) {
+         coverage *= incomplete_weight;
++        probe_found = 0.0;
+         return coverage > 0.0;
+     }
+     vec2 atlas_extent = vec2(textureSize(probe_irradiance, 0));
+@@ -542,11 +598,13 @@ bool sample_probe_bricks(
+     coverage = mix(min(coverage, smoothstep(0.0, 1.0, 3.0 * radial_support)), coverage, incomplete_weight);
+     if (coverage <= 0.0) return false;
+     if (total <= 0.0 || facing_support <= 0.0) {
++        probe_found = 0.0;
+         return true;
+     }
+     irradiance /= total;
+     float visibility = smoothstep(0.0, .1, total / facing_support);
+     irradiance *= irradiance * visibility;
++    probe_found = visibility;
+     return true;
+ }
+ 
+@@ -586,6 +644,7 @@ vec3 probe_brick_debug_colour(vec3 p, vec3 n, vec3 surface_bias) {
+ bool sample_probe_irradiance(
+     vec3 p, vec3 n, vec3 surface_bias, out vec3 irradiance, out float dense_weight
+ ) {
++    probe_found = 1.0;
+     if (probe_has_bricks != 0) {
+         bool local_valid = sample_probe_bricks(p, n, p + surface_bias, irradiance, dense_weight);
+         // A fully supported brick, including a blocked black sample, must keep its local result.
+@@ -593,10 +652,13 @@ bool sample_probe_irradiance(
+             return true;
+         }
+         vec3 sparse;
++        float local_found = probe_found;
+         if (sample_probe_sparse(p, n, surface_bias, sparse)) {
++            probe_found = local_valid ? mix(probe_found, local_found, dense_weight) : probe_found;
+             irradiance = local_valid ? mix(sparse, irradiance, dense_weight) : sparse;
+             return true;
+         }
++        probe_found = local_valid ? local_found : 1.0;
+         dense_weight = local_valid ? 1.0 : 0.0;
+         return local_valid;
+     }
+@@ -624,6 +686,7 @@ vec3 probe_surface_bias(vec3 normal, vec3 toward_camera) {
+     return probe_normal_bias * normal + probe_view_bias * probe_unit(toward_camera);
+ }
+ 
++#ifndef OPENRAC_PROBE_VERTEX_STAGE
  // Interpolate comparison results, never raw depths: a nearest-depth PCF
  // kernel otherwise jumps a whole texel when the receiver moves slightly.
  float shadow_bilinear_rect(sampler2D map, ivec4 rect, vec3 position, float bias, vec2 slope) {
-@@ -1094,3 +1128,4 @@ vec3 probe_display_unclamped(vec3 c) {
+@@ -1094,3 +1157,4 @@ vec3 probe_display_unclamped(vec3 c) {
  vec3 probe_display(vec3 c) {
      return clamp(probe_display_unclamped(c), 0.0, 1.0);
  }
@@ -4665,6 +4752,116 @@ index 84ca0a9c..07dcfe5d 100644
  std::string mesh_fragment(std::string source, const Options& options);
  std::string motion_fragment(std::string source, const Options& options);
  std::string early_fragment(std::string source, const Options& options);
+diff --git a/port/polaris/enhanced/viewer/shaders/early_lighting.comp b/port/polaris/enhanced/viewer/shaders/early_lighting.comp
+index e50d500b..588233bc 100644
+--- a/port/polaris/enhanced/viewer/shaders/early_lighting.comp
++++ b/port/polaris/enhanced/viewer/shaders/early_lighting.comp
+@@ -147,6 +147,9 @@ void main() {
+     if (!covered) {
+         irradiance = early_ambient();
+     }
++    // What a moving object must get from elsewhere (probe_open_light), under the same ambient
++    // occlusion, in the guide's three free bits: 18, 30 and 31.
++    uint blocked = covered ? uint(round(clamp((1.0 - probe_found) * ao, 0.0, 1.0) * 7.0)) : 0u;
+     irradiance *= ao;
+     float shadow = sun_shadow_visibility(world, normal, normal);
+     if (early_cloud_guides != 0 || fill_shadow_count > 0) {
+@@ -163,5 +166,6 @@ void main() {
+     // The selected pixel's low two bits at 16, its high two (4x4 cells only) at 28.
+     guides[index * 2 + 1] = q.x | (q.y << 8u) | ((selected & 3u) << 16u)
+                             | (1u << 19u) | (hero << 20u)
+-                            | ((selected >> 2u) << 28u);
++                            | ((selected >> 2u) << 28u)
++                            | ((blocked & 1u) << 18u) | ((blocked >> 1u) << 30u);
+ }
+diff --git a/port/polaris/enhanced/viewer/shaders/early_lighting.glsl b/port/polaris/enhanced/viewer/shaders/early_lighting.glsl
+index 09148a4a..ac76eace 100644
+--- a/port/polaris/enhanced/viewer/shaders/early_lighting.glsl
++++ b/port/polaris/enhanced/viewer/shaders/early_lighting.glsl
+@@ -51,6 +51,14 @@ vec3 gameplay_rim(vec3 indirect, vec3 normal_view, vec3 toward_camera) {
+ 
+ #endif
+ 
++#ifdef OPENRAC_EARLY_UPSCALE_COMPUTE
++float early_blocked = 0.0;  // Elsewhere in probes.glsl, which the upscale does not read.
++#endif
++
++float early_decode_blocked(uint bits) {
++    return float(((bits >> 18u) & 1u) | ((bits >> 30u) << 1u)) / 7.0;
++}
++
+ vec3 early_decode_normal(uint bits) {
+     vec2 xy = vec2(bits & 255u, (bits >> 8u) & 255u) / 255.0 * 2.0 - 1.0;
+     vec3 n = vec3(xy, 1.0 - abs(xy.x) - abs(xy.y));
+@@ -115,6 +123,7 @@ void early_reconstruct(
+     hero_visibility = 0.0;
+     cloudy_sun = 0.0;
+     fill_visibility = 0.0;
++    early_blocked = 0.0;
+     float total = 0.0;
+     for (int i = 0; i < 4; ++i) {
+         int x = i & 1, y = i >> 1;
+@@ -132,6 +141,7 @@ void early_reconstruct(
+         uint bits = texelFetch(early_guides, index * 2 + 1).r;
+         result += sample_value * weight;
+         hero_visibility += float((bits >> 20u) & 255u) / 255.0 * weight;
++        early_blocked += early_decode_blocked(bits) * weight;
+         bool use_cloud = false;
+ #ifdef OPENRAC_CLOUD_SHADOWS
+         use_cloud = early_cloud_guides != 0 && cloud_shadow_shape.w > 0.0;
+@@ -149,6 +159,7 @@ void early_reconstruct(
+     }
+     result /= total;
+     hero_visibility /= total;
++    early_blocked /= total;
+     cloudy_sun /= total;
+     fill_visibility /= total;
+ }
+@@ -184,7 +195,11 @@ bool early_surface(
+         if ((words.x & 0x80000000u) != 0u) {
+             vec3 encoded = vec3(words.x & 1023u, (words.x >> 10u) & 1023u,
+                                 (words.x >> 20u) & 1023u) / 1023.0;
+-            vec4 shadows = unpackUnorm4x8(words.y);
++            // early_upscale.comp: seven bits of the hero's shadow and of the fill's, for the blocked part.
++            vec4 shadows = vec4(uvec4(words.y, words.y >> 8u, words.y >> 16u, words.y >> 24u)
++                                & uvec4(255u, 127u, 255u, 127u)) / vec4(255.0, 127.0, 255.0, 127.0);
++            early_blocked = float(((words.y >> 15u) & 1u) | ((words.y >> 30u) & 2u)
++                                  | ((words.x >> 28u) & 4u)) / 7.0;
+             result = vec4((exp2(encoded * 20.0) - 1.0) / 16.0, shadows.x);
+             hero_visibility = shadows.y;
+             cloudy_sun = shadows.z;
+diff --git a/port/polaris/enhanced/viewer/shaders/early_upscale.comp b/port/polaris/enhanced/viewer/shaders/early_upscale.comp
+index 04872469..afe39c33 100644
+--- a/port/polaris/enhanced/viewer/shaders/early_upscale.comp
++++ b/port/polaris/enhanced/viewer/shaders/early_upscale.comp
+@@ -74,6 +74,7 @@ void upscale_reconstruct(
+         light += value * weights[i];
+     }
+     hero = dot(vec4((bits >> 20u) & 255u), weights) / 255.0;
++    early_blocked = dot(vec4(((bits >> 18u) & 1u) | ((bits >> 30u) << 1u)), weights) / 7.0;
+     cloud = light.a;
+     fill = 1.0;
+     if (use_extra) {
+@@ -111,9 +112,16 @@ void main() {
+     upscale_reconstruct(pixel, eye, normal, use_cloud, use_extra, light, hero, cloud, fill);
+ 
+     // The coarse cache already quantises irradiance to eight log-encoded bits.
+-    // Keep the reconstructed value at ten bits per channel and pack the four visibilities.
++    // Keep the reconstructed value at ten bits per channel and pack the four visibilities: eight bits
++    // for the sun's two, seven for the hero's and the fill's. The three bits left hold the blocked part.
+     vec3 encoded = log2(1.0 + 16.0 * clamp(light.rgb, vec3(0), vec3(65504))) / 20.0;
+     uvec3 q = uvec3(round(clamp(encoded, vec3(0), vec3(1)) * 1023.0));
+-    early_resolved[index] = uvec2(q.x | (q.y << 10u) | (q.z << 20u) | 0x80000000u,
+-                                 packUnorm4x8(vec4(light.a, hero, cloud, fill)));
++    uvec4 v = uvec4(round(clamp(vec4(light.a, hero, cloud, fill), 0.0, 1.0)
++                          * vec4(255.0, 127.0, 255.0, 127.0)));
++    uint blocked = uint(round(clamp(early_blocked, 0.0, 1.0) * 7.0));
++    early_resolved[index] = uvec2(
++        q.x | (q.y << 10u) | (q.z << 20u) | ((blocked & 4u) << 28u) | 0x80000000u,
++        v.x | (v.y << 8u) | ((blocked & 1u) << 15u) | (v.z << 16u) | (v.w << 24u)
++            | ((blocked & 2u) << 30u)
++    );
+ }
 diff --git a/port/polaris/features/scene/level_group_draw.cpp b/port/polaris/features/scene/level_group_draw.cpp
 index fa2ff71d..3444fc3f 100644
 --- a/port/polaris/features/scene/level_group_draw.cpp
@@ -4911,7 +5108,7 @@ index 201ce253..1c5a8e47 100644
  
      solid.insert(solid.find('\n') + 1, "#define OPENRAC_SOLID 1\n");
 diff --git a/port/polaris/shaders/viewer/mesh.frag b/port/polaris/shaders/viewer/mesh.frag
-index 8d442038..5f2bcc9b 100644
+index 8d442038..b343b57b 100644
 --- a/port/polaris/shaders/viewer/mesh.frag
 +++ b/port/polaris/shaders/viewer/mesh.frag
 @@ -570,6 +570,38 @@ vec3 standard_surface(vec3 diffuse, vec3 albedo, vec3 indirect, vec3 n, vec3 tow
@@ -4953,9 +5150,17 @@ index 8d442038..5f2bcc9b 100644
  vec3 probe_surface(vec4 texel, vec3 original) {
  #ifdef OPENRAC_CLOUD_SHADOWS
      cloud_sun_attenuation = 1.0;
-@@ -734,8 +766,13 @@ vec3 probe_surface(vec4 texel, vec3 original) {
+@@ -728,14 +760,22 @@ vec3 probe_surface(vec4 texel, vec3 original) {
+ #endif
+     vec3 indirect = vec3(0.);
+     bool covered = false;
++    float blocked_light = 0.0;  // The part of the bounced light that no probe could tell.
+ #ifndef OPENRAC_GAME_LIGHT
+     if (!original_lighting) {
+ #ifdef OPENRAC_EARLY_LIGHTING
          indirect = cached_lighting.rgb;
          covered = cached_surface;
++        blocked_light = cached_surface ? early_blocked : 0.0;
  #else
 -        vec3 bias = probe_surface_bias(n, toward_camera);
 -        covered = sample_probe_irradiance(v_world_position, n, bias, indirect);
@@ -4965,32 +5170,27 @@ index 8d442038..5f2bcc9b 100644
 +        if (!covered) {
 +            vec3 bias = probe_surface_bias(n, toward_camera);
 +            covered = sample_probe_irradiance(v_world_position, n, bias, indirect);
++            blocked_light = covered ? 1.0 - probe_found : 0.0;
 +        }
  #endif
      }
  #endif
-@@ -749,6 +786,20 @@ vec3 probe_surface(vec4 texel, vec3 original) {
+@@ -749,6 +789,14 @@ vec3 probe_surface(vec4 texel, vec3 original) {
      vec3 diffuse = fallback_diffuse;
      vec3 rim = vec3(0.);
  #ifndef OPENRAC_GAME_LIGHT
 +#ifndef OPENRAC_STATIC_COLOUR
-+    // A moving object where next to no light was found: that of the probes around it, blocked or not
-+    // (probe_open_light). In a dark room those are dark too.
-+    if (!fallback && probe_receiver == 2 && (probe_mode == 1 || probe_mode == 2)) {
-+        const float kNextToNone = 0.1;
-+        float found = max(max(indirect.r, indirect.g), indirect.b);
-+        if (found < kNextToNone) {
-+            indirect = max(
-+                indirect,
-+                probe_open_light(v_world_position, n) * (1.0 - smoothstep(0.0, kNextToNone, found))
-+            );
-+        }
++    // A moving object takes the part no probe could tell from those around it (probe_open_light). Where
++    // the probes do see it and it is dark, it stays dark.
++    if (!fallback && probe_receiver == 2 && (probe_mode == 1 || probe_mode == 2)
++        && blocked_light > 0.02) {
++        indirect += probe_open_light(v_world_position, n) * blocked_light;
 +    }
 +#endif
      if (!fallback) {
          // Artistic GI exposure; keep the bake and direct-light energy unchanged.
          indirect *= probe_gi_multiplier;
-@@ -993,6 +1044,12 @@ void main() {
+@@ -993,6 +1041,12 @@ void main() {
              if (glow_split != 0 && effect_additive == 0 && effect_half != glow_split) {
                  discard;
              }
@@ -5004,7 +5204,7 @@ index 8d442038..5f2bcc9b 100644
              alpha = c.a;
              additive_effect = effect_additive != 0;
 diff --git a/port/polaris/shaders/viewer/mesh.vert b/port/polaris/shaders/viewer/mesh.vert
-index ce52a1e9..94955604 100644
+index ce52a1e9..f370810c 100644
 --- a/port/polaris/shaders/viewer/mesh.vert
 +++ b/port/polaris/shaders/viewer/mesh.vert
 @@ -133,6 +133,18 @@ out vec3 v_emission_colour;
@@ -5035,7 +5235,7 @@ index ce52a1e9..94955604 100644
  void main() {
      vec4 p = vec4(position, 1.0);
      vec3 n = normal;
-@@ -438,6 +452,29 @@ void main() {
+@@ -438,6 +452,35 @@ void main() {
          v_key_share = key_light_share(world_key_light(nw) * tint.rgb, v_colour.rgb);
      }
  #endif
@@ -5057,6 +5257,12 @@ index ce52a1e9..94955604 100644
 +        sample_probe_irradiance(
 +            world.xyz, facing, probe_surface_bias(facing, toward_camera), gathered
 +        );
++#ifndef OPENRAC_STATIC_COLOUR
++        // As in mesh.frag: a moving thing's part that no probe could tell.
++        if (probe_receiver == 2 && probe_found < 0.98) {
++            gathered += probe_open_light(world.xyz, facing) * (1.0 - probe_found);
++        }
++#endif
 +        v_vertex_light = vec4(gathered, side);
 +        v_vertex_light_squares =
 +            vec2(dot(gathered, gathered), dot(toward_camera, toward_camera));
