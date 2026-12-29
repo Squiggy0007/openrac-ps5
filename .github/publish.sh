@@ -1,6 +1,6 @@
 #!/bin/bash
 # publish.sh build    dist/ joins the release "latest", the channel of every build
-# publish.sh stable   build $V becomes a release of its own, v1.$V, and what "stable" points to          SPDX-License-Identifier: GPL-3.0-or-later
+# publish.sh stable   build $V becomes a release of its own, v0.$V, and what "stable" points to          SPDX-License-Identifier: GPL-3.0-or-later
 # Stores list the newest release of a repository, test builds too, so only the played builds get one (ProsperoStore's docs/automation.md).
 set -euo pipefail
 page() { gh release view "$1" > /dev/null 2>&1 || gh release create "$1" --prerelease --title "Channel: $1" --notes "-"; }
@@ -25,12 +25,12 @@ import hashlib, json, sys
 path, v = sys.argv[1:]
 i = json.load(open(path))
 if hashlib.sha256(open("now/OpenRAC-PS5.zip", "rb").read()).hexdigest() != i["sha256"]: sys.exit("the build is not the one its update.json describes")
-i["url"] = f"https://github.com/Squiggy0007/openrac-ps5/releases/download/v1.{v}/OpenRAC-PS5.zip"
+i["url"] = f"https://github.com/Squiggy0007/openrac-ps5/releases/download/v0.{v}/OpenRAC-PS5.zip"
 json.dump(i, open(path, "w"), indent=1)
 open("notes.md", "w").write("".join(f"- {n}\n" for n in i["notes"]) + f"\nOpenRAC {i['openrac']}. No game is included: every game is set up on the PS5 from your own disc.\n")
 print(i.get("source", ""))
 PY
-  gh release view "v1.$V" > /dev/null 2>&1 || gh release create "v1.$V" now/OpenRAC-PS5.zip --target "$(cat now/source)" --latest --title "OpenRAC for PS5 1.$V" --notes-file notes.md
+  gh release view "v0.$V" > /dev/null 2>&1 || gh release create "v0.$V" now/OpenRAC-PS5.zip --target "$(cat now/source)" --latest --title "OpenRAC for PS5 0.$V" --notes-file notes.md
   page stable; gh release upload stable now/update.json --clobber
   gh release edit stable --prerelease --notes "Launchers that get the played builds read which one it is here: build $V." ;;
 esac
