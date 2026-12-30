@@ -14,6 +14,8 @@
 
 #include "host.h"
 #include "logo.h"
+#include "packs.h"
+#include "texture_packs.h"
 
 namespace {
 
@@ -136,6 +138,11 @@ void App::read_page() {
     const Version& v = *here().v;
     m_settings = text_of_settings();
     m_fixes = differences(m_library.paths(), v);
+    m_pack.clear();
+    if (m_page == Page::Mods) if (const std::string on = texture_packs::chosen(m_library.paths(), v); !on.empty()) {
+        m_pack = "On";
+        for (const auto& p : texture_packs::installed(m_library.paths(), v)) if (p.path == on) m_pack = p.name;
+    }
     if (m_page == Page::Enhanced || m_page == Page::Mods) {
         m_bake = enhanced::supported(v) ? enhanced::bake_status(m_library, v, m_baker) : Bake{};
         m_bake_of = v.key;
@@ -334,6 +341,53 @@ void App::toast(std::string text, bool bad) {
     m_toast_until = m_now + (bad ? 8 : 4);
 }
 
+void App::choose_pack(const std::string& path) {
+    const Version& v = *here().v;
+    std::string error;
+    const std::string why = path.empty() ? "" : texture_packs::trouble(path);
+    if (!texture_packs::choose(m_library.paths(), v, path, error)) toast(error, true);
+    else if (!why.empty()) toast(why, true);
+    else toast(path.empty() ? "The game shows its own textures." : "The pack shows the next time you play.");
+    read_page();
+}
+
+// Packs made for PCSX2: OpenRAC shows one at a time.
+void App::texture_pack_list() {
+    const Version& v = *here().v;
+    const Paths& paths = m_library.paths();
+    files::make_dirs(texture_packs::folder(paths));
+    const auto have = texture_packs::installed(paths, v);
+    const std::string on = texture_packs::chosen(paths, v);
+    std::vector<Button> b;
+    if (!on.empty()) b.push_back({"Off: the game's own textures", [this] { choose_pack(""); }});
+    for (const auto& p : have) {
+        if (p.path != on) b.push_back({"Use " + p.name, [this, p] { choose_pack(p.path); }});
+        else b.push_back({p.name + ": on", [] {}});
+    }
+    if (!m_jobs.busy()) {
+        for (const auto& a : texture_packs::archives(paths, v)) b.push_back({"Install " + a.name + " (" + size_text(a.size) + ")", [this, &v, paths, a] {
+            Step s{"texture-pack", "Unpacking the texture pack"};
+            s.own = [paths, v, a](const auto& line, const auto& go_on) {
+                std::string made, error;
+                const std::string dir = texture_packs::place(paths, v);
+                if (const int e = packs::install(dir, v.game, a.path, made, line, go_on)) return e;
+                if (texture_packs::choose(paths, v, dir + "/" + made + "/textures", error)) return 0;
+                line("error: " + error);
+                return 1;
+            };
+            m_jobs.start("pack", v, a.name, {std::move(s)});
+        }});
+        for (const auto& p : have) if (p.ours) b.push_back({"Delete " + p.name, [this, &v, paths, p] {
+            Step s{"texture-pack-delete", "Deleting the texture pack"};
+            s.own = [paths, v, p](const auto& line, const auto&) { std::string error; if (texture_packs::remove(paths, v, p, error)) return 0; line("error: " + error); return 1; };
+            m_jobs.start("pack", v, "Deleting " + p.name, {std::move(s)});
+        }, false, true});
+    }
+    b.push_back({"Close", [] {}});
+    ask("Texture packs", std::string("Packs made for PCSX2, for ") + v.serial + ". Those you installed in the RAC-RS app show here too and are used from there." +
+        "\n\nTo add one, put its .7z or .zip file into " + texture_packs::folder(paths) + " or on a USB drive.", std::move(b), true);
+}
+
 void App::ask(std::string title, std::string text, std::vector<Button> buttons, bool list) {
     m_dialog = std::make_unique<Dialog>(Dialog{std::move(title), std::move(text), std::move(buttons), list});
     std::size_t first = 0;  // a question that deletes starts on the way out
@@ -502,6 +556,9 @@ void App::ended() {
             if (wanted && b.levels && b.ready >= b.levels) enhanced::set_enabled(m_library.paths(), *v, true, "balanced", error);
             if (b.levels && b.ready >= b.levels) toast("The lighting is ready."); else toast("Lighting ready for " + std::to_string(b.ready) + " of " + std::to_string(b.levels) + " levels.");
         }
+        read_page();
+    } else if (j.kind == "pack") {
+        if (good) toast(j.title + ": done.");
         read_page();
     } else if (good) {
         const bool this_one = here().v->key == j.version;
@@ -1149,9 +1206,24 @@ void App::mods_page() {
     head(kLeft, y, "Mods", "");
     c.text(Font::Regular, 24, kLeft, y - 6, s.game->title + ", " + region_label(v.name), kSoft);
     y += 48;
-    if (!enhanced::supported(v)) {
+    if (!enhanced::supported(v) && (s.planned || !texture_packs::supported(v))) {
         y += notice(kLeft, y, kWide, s.planned ? "Mods come with the game's port: " + s.game->title + " is not playable yet." : "There are no mods for this disc yet.", false) + 28;
-    } else {
+    }
+    if (!s.planned && texture_packs::supported(v)) {
+        const float h = 128;
+        const SDL_FRect at{kLeft, y, kWide, h};
+        const bool lit = item("packs", at, [this] { texture_pack_list(); });
+        panel(at.x, at.y, at.w, at.h, lit);
+        c.text(Font::SemiBold, 28, kLeft + 30, y + 42, "Texture pack", kText);
+        const JobView j = m_jobs.view();
+        const bool working = j.state == JobView::State::Running && j.kind == "pack" && j.version == v.key;
+        const bool failed = j.state == JobView::State::Failed && j.kind == "pack" && j.version == v.key;
+        c.text(Font::Regular, 23, kLeft + 30, y + 88, working ? j.phase + (j.note.empty() ? "" : ", " + j.note) : failed ? "It could not be installed: " + j.error : m_pack.empty() ? "Off. Sharper pictures from packs made for PCSX2." : m_pack, failed ? kAmber : kBody);
+        c.icon(kNext, kRight - 62, y + h / 2 - 16, 32, kSoft);
+        focus_ring("packs", at, 12);
+        y += h + 28;
+    }
+    if (enhanced::supported(v)) {
         const bool on = enhanced::on(m_settings);
         const auto lines = c.wrap(Font::Regular, 23, "Improved lighting and effects whilst preserving the charm of the original visuals we all love.", kWide - 60 - 190);
         const float h = 128 + float(lines.size()) * 32;
@@ -1442,6 +1514,7 @@ void App::licences_page() {
         {"OpenRAC", "The OpenRAC contributors, github.com/OpenRAC/OpenRAC. The games, the disc set-up, and this launcher's look, words and rules, from its launcher. GPL-3.0-or-later; each game's decompilation keeps its own licence."},
         {"The PS5 port", "github.com/Squiggy0007/openrac-ps5, GPL-3.0-or-later. Built on PS5_Vulkan, PS5_Mesa and PS5_PayloadSDK by Mihawk-99, ps5-payload-dev's SDK, Mesa's RADV and RUFFLE5."},
         {"SDL", "Sam Lantinga and the SDL contributors. Zlib licence."},
+        {"LZMA SDK", "Igor Pavlov. Public domain."},
         {"stb_truetype", "Sean Barrett. MIT licence or public domain."},
         {"Inter", "The Inter Project Authors, github.com/rsms/inter. SIL Open Font License 1.1."},
         {"The games", "Ratchet & Clank is a trademark of Sony Interactive Entertainment. The games were made by Insomniac Games and High Impact Games. No game is included or downloaded: everything comes from your own disc."},

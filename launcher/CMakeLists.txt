@@ -37,10 +37,14 @@ endforeach()
 set(MBEDTLS_USER_CONFIG_FILE "${CMAKE_CURRENT_SOURCE_DIR}/src/tls_config.h" CACHE FILEPATH "" FORCE)
 FetchContent_MakeAvailable(mbedtls)
 
-add_library(openrac_launcher_core STATIC src/net.cpp src/update.cpp src/json.cpp src/digest.cpp src/files.cpp src/library.cpp src/levels.cpp src/jobs.cpp)
+# 7-Zip's own small reader (public domain), for texture packs.
+add_library(openrac_lzma STATIC third_party/lzma/7zAlloc.c third_party/lzma/7zArcIn.c third_party/lzma/7zBuf.c third_party/lzma/7zCrc.c third_party/lzma/7zCrcOpt.c
+  third_party/lzma/7zStream.c third_party/lzma/CpuArch.c third_party/lzma/LzmaDec.c third_party/lzma/Lzma2Dec.c third_party/lzma/7zDec.c third_party/lzma/Bcj2.c
+  third_party/lzma/Bra.c third_party/lzma/Bra86.c third_party/lzma/Delta.c)
+add_library(openrac_launcher_core STATIC src/net.cpp src/update.cpp src/json.cpp src/digest.cpp src/files.cpp src/library.cpp src/levels.cpp src/jobs.cpp src/packs.cpp src/texture_packs.cpp)
 target_include_directories(openrac_launcher_core PUBLIC src)
 target_compile_options(openrac_launcher_core PRIVATE -Wall -Wextra)
-target_link_libraries(openrac_launcher_core PRIVATE mbedtls)
+target_link_libraries(openrac_launcher_core PRIVATE mbedtls openrac_lzma)
 add_library(openrac_launcher_ui STATIC src/draw.cpp src/art.cpp src/app.cpp)
 target_link_libraries(openrac_launcher_ui PUBLIC openrac_launcher_core SDL3::SDL3-static)
 target_compile_options(openrac_launcher_ui PRIVATE -Wall -Wextra)

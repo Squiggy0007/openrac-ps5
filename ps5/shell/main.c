@@ -262,6 +262,18 @@ int main(int argc, char **argv)
     for (unsigned i = 0; i < sizeof own / sizeof own[0]; i++) { char d[200]; snprintf(d, sizeof d, DATA_DIR "%s", own[i]); chmod(d, 0777); }
     add("/app0/openrac-launcher");
 #else
+    /* the texture pack made for PCSX2 that the launcher has on: the variables of one program do not reach the next */
+    {
+        static char pack[1024];
+        const int f = open(DATA_DIR "/settings/" NAME ".texture-pack", O_RDONLY);
+        const ssize_t n = f >= 0 ? read(f, pack, sizeof pack - 1) : 0;
+        if (f >= 0) close(f);
+        pack[n > 0 ? n : 0] = 0;
+        pack[strcspn(pack, "\r\n")] = 0;
+        struct stat s;
+        if (pack[0] && stat(pack, &s) == 0 && S_ISDIR(s.st_mode)) { setenv("OPENRAC_PCSX2_TEXTURE_PACK", pack, 1); say("texture pack: %s", pack); }
+        else if (pack[0]) say("texture pack: %s is not there", pack);
+    }
     add("/app0/openrac-" NAME);
     int given = 0;
     while (given < argc && argv && argv[given] && strcmp(argv[given], "--data")) given++;

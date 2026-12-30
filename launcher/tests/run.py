@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 ROOT, BUILD = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
@@ -127,5 +128,40 @@ with tempfile.TemporaryDirectory() as tmp:
                     check(f"{key} {a['id']} from a bundle's actions.json", mine, want)
                 else:  # the bundle writes the same words in another order
                     check(f"{key} {a['id']} from OpenRAC's actions.json", sorted(mine), sorted(want))
+
+    # Texture packs made for PCSX2: the RAC-RS app's are used where they are, one is on at a time.
+    def packs(key, *args):
+        return run(tools, data, "packs", key, *args)
+
+    def put(path, content):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    name = "0123456789abcdef-00000000000000ff-00005993"
+    dxt, bc7 = (b"DDS " + bytes(76) + b"\4\0\0\0" + kind + bytes(60) for kind in (b"DXT5", b"DX10"))
+    beside = tmp / "rac-ps5"
+    put(beside / f"mods/hd/textures/world/{name}.dds", dxt)
+    put(beside / "mods/hd/mod.json", b'{"name": "HD pack"}')
+    put(beside / f"rac2/mods/gc/textures/{name}.dds", bc7)
+    with zipfile.ZipFile(tmp / "SCUS-97199 Mine.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(f"Mine/replacements/{name}.png", b"picture" * 1000)
+        z.writestr("Mine/readme.txt", "no picture")
+    put(data / "packs/SCUS-97199 Mine.zip", (tmp / "SCUS-97199 Mine.zip").read_bytes())
+    hd = str(beside / "mods/hd/textures")
+    first = packs("rac1/ntsc", "list")
+    check("packs: RAC-RS's shows, with its name", [l for l in first if l.startswith("pack|")], [f"pack|{hd}|HD pack|0|"])
+    check("packs: the archive in the folder", [l for l in first if l.startswith("archive|")], ["archive|SCUS-97199 Mine.zip"])
+    check("packs: none for the European disc", [l for l in packs("rac1/pal", "list") if l.startswith(("pack|", "archive|"))], [])
+    check("packs: another disc's archive and pack are not Going Commando's", [("gc/textures" in l, "BC7" in l) for l in packs("rac2/ntsc2", "list") if l.startswith(("pack|", "archive|"))], [(True, True)])
+    put(data / "settings/rac1-ntsc.ini", b"vsync = 1\ntexture_pack = 0\n")
+    check("packs: on", packs("rac1/ntsc", "use", hd)[1], f"on|{hd}")
+    check("packs: the game's own switch with it", (data / "settings/rac1-ntsc.ini").read_text(), "vsync = 1\ntexture_pack = 1\n")
+    check("packs: what the game's start reads", (data / "settings/rac1-ntsc.texture-pack").read_text(), hd + "\n")
+    said = packs("rac1/ntsc", "install", data / "packs/SCUS-97199 Mine.zip")
+    mine = data / "pcsx2_texture_packs/SCUS97199/scus-97199-mine/textures"
+    check("packs: installed", (any(l.startswith("status|0") for l in said), [f.name for f in mine.rglob("*") if f.is_file()], f"pack|{mine}|SCUS-97199 Mine|1|" in said), (True, [name + ".png"], True))
+    packs("rac1/ntsc", "use", mine)
+    check("packs: RAC-RS's cannot be deleted here", (packs("rac1/ntsc", "remove", hd)[0][:8], Path(hd).exists()), ("status|1", True))
+    check("packs: its own can, and is off then", (packs("rac1/ntsc", "remove", mine)[:2], mine.parent.exists()), (["status|0 ", "on|"], False))
 print("all good" if not failed else f"{failed} differ")
 sys.exit(1 if failed else 0)

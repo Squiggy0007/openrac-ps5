@@ -61,6 +61,8 @@ private:
     void set_enhanced(bool on);
     void change(const Setting& s, int by);
     void more();
+    void texture_pack_list();
+    void choose_pack(const std::string& path);
     void ask(std::string title, std::string text, std::vector<Button> buttons, bool list = false);
     std::string new_crash(const std::string& game) const;
     void toast(std::string text, bool bad = false);
@@ -133,6 +135,7 @@ private:
     std::vector<DifferenceGroup> m_fixes;
     std::string m_settings;
     Bake m_bake;
+    std::string m_pack;  // the texture pack that is on, by name; empty: none
     std::string m_bake_of;
     std::uint64_t m_free = 0;
     int m_seen_jobs = 0, m_seen_images = 0;
