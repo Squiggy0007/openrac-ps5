@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -37,6 +38,41 @@ bool named(const std::string& stem) {
     return at != std::string::npos && at && stem.size() - at == 9 && std::all_of(stem.begin() + long(at) + 1, stem.end(), [](unsigned char c) { return std::isxdigit(c); });
 }
 struct Seen { int pictures = 0, looked = 0, strange = 0; };
+void look_at(std::FILE* f, Seen& seen) {
+    unsigned char h[88] = {};
+    if (std::fread(h, 1, sizeof h, f) != sizeof h) return;
+    seen.looked++;
+    // a named format that is not one of the three the game reads (pcsx2_dds.cpp)
+    if (h[80] & 4 && std::memcmp(h + 84, "DXT1", 4) && std::memcmp(h + 84, "DXT3", 4) && std::memcmp(h + 84, "DXT5", 4)) seen.strange++;
+}
+// The pictures of a pack in one file (packs.cpp, ps5/shell/pack.c).
+void look_in(const std::string& path, Seen& seen) {
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return;
+    std::uint64_t end[2] = {};
+    std::string index;
+    if (fseeko(f, 0, SEEK_END) == 0) {
+        const off_t size = ftello(f);
+        if (size >= 24 && fseeko(f, size - 16, SEEK_SET) == 0 && std::fread(end, 1, 16, f) == 16 && end[0] <= std::uint64_t(size) - 16 && std::uint64_t(size) - 16 - end[0] < (256u << 20)) {
+            index.resize(std::size_t(std::uint64_t(size) - 16 - end[0]));
+            if (fseeko(f, off_t(end[0]), SEEK_SET) != 0 || std::fread(index.data(), 1, index.size(), f) != index.size()) index.clear();
+        }
+    }
+    for (std::size_t at = 0; at + 24 <= index.size();) {
+        std::uint32_t head[2];
+        std::uint64_t place[2];
+        std::memcpy(head, index.data() + at, 8);
+        std::memcpy(place, index.data() + at + 8, 16);
+        at += 24;
+        if (head[1] > index.size() - at) break;
+        const std::string name = index.substr(at, head[1]);
+        at += head[1];
+        if (head[0]) continue;
+        seen.pictures++;
+        if (ends(name, ".dds") && seen.looked < 40 && fseeko(f, off_t(place[0]), SEEK_SET) == 0) look_at(f, seen);
+    }
+    std::fclose(f);
+}
 void look(const std::string& dir, int depth, Seen& seen) {
     for (const std::string& name : files::list(dir)) {
         const bool dds = ends(name, ".dds");
@@ -44,15 +80,7 @@ void look(const std::string& dir, int depth, Seen& seen) {
         if (!named(name.substr(0, name.size() - 4))) continue;
         seen.pictures++;
         if (!dds || seen.looked >= 40) continue;
-        if (std::FILE* f = std::fopen((dir + "/" + name).c_str(), "rb")) {
-            unsigned char h[88] = {};
-            if (std::fread(h, 1, sizeof h, f) == sizeof h) {
-                seen.looked++;
-                // a named format that is not one of the three the game reads (pcsx2_dds.cpp)
-                if (h[80] & 4 && std::memcmp(h + 84, "DXT1", 4) && std::memcmp(h + 84, "DXT3", 4) && std::memcmp(h + 84, "DXT5", 4)) seen.strange++;
-            }
-            std::fclose(f);
-        }
+        if (std::FILE* f = std::fopen((dir + "/" + name).c_str(), "rb")) { look_at(f, seen); std::fclose(f); }
     }
 }
 }  // namespace
@@ -116,6 +144,7 @@ bool remove(const Paths& paths, const Version& v, const Pack& p, std::string& er
 
 std::string trouble(const std::string& path) {
     Seen seen;
+    look_in(path + "/levels.pack", seen);
     look(path, 0, seen);
     if (!seen.pictures) return "There are no PCSX2 pictures in this pack.";
     if (seen.strange && seen.strange == seen.looked) return "This pack's pictures are in a format (BC7) that OpenRAC does not read yet: most of the game would keep its own textures.";

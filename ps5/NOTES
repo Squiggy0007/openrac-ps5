@@ -1,2 +1,2 @@
-- Texture packs made for PCSX2, which OpenRAC supports: Mods, Texture pack. Put a pack (.7z or .zip) into /data/openrac/packs or on a USB drive and install it there.
-- Packs already installed in RAC-RS show up by themselves and are used in place, with no second install.
+- Texture packs install much faster: a pack is written as one file instead of thousands, which the PS5 is very slow to make, and .7z files unpack with 7-Zip's own fast decoder. Packs that are installed already keep working.
+- Packs installed by RAC-RS build 24 are used in place, as before.

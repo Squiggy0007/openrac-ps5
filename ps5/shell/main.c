@@ -271,7 +271,9 @@ int main(int argc, char **argv)
         pack[n > 0 ? n : 0] = 0;
         pack[strcspn(pack, "\r\n")] = 0;
         struct stat s;
-        if (pack[0] && stat(pack, &s) == 0 && S_ISDIR(s.st_mode)) { setenv("OPENRAC_PCSX2_TEXTURE_PACK", pack, 1); say("texture pack: %s", pack); }
+        if (pack[0] && stat(pack, &s) == 0 && S_ISDIR(s.st_mode)) { char in[1100]; snprintf(in, sizeof in, "%s/textures", pack);
+            const int one = pack_mount(pack) | pack_mount(in);      /* its pictures in one file, as the launcher writes them */
+            setenv("OPENRAC_PCSX2_TEXTURE_PACK", pack, 1); say("texture pack: %s%s", pack, one ? " (in one file)" : ""); }
         else if (pack[0]) say("texture pack: %s is not there", pack);
     }
     add("/app0/openrac-" NAME);

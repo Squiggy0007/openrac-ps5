@@ -159,7 +159,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("packs: what the game's start reads", (data / "settings/rac1-ntsc.texture-pack").read_text(), hd + "\n")
     said = packs("rac1/ntsc", "install", data / "packs/SCUS-97199 Mine.zip")
     mine = data / "pcsx2_texture_packs/SCUS97199/scus-97199-mine/textures"
-    check("packs: installed", (any(l.startswith("status|0") for l in said), [f.name for f in mine.rglob("*") if f.is_file()], f"pack|{mine}|SCUS-97199 Mine|1|" in said), (True, [name + ".png"], True))
+    check("packs: installed", (any(l.startswith("status|0") for l in said), [f.name for f in mine.rglob("*") if f.is_file()] == ["levels.pack"] and f"Mine/replacements/{name}.png".encode() in (mine / "levels.pack").read_bytes(), f"pack|{mine}|SCUS-97199 Mine|1|" in said), (True, True, True))
     packs("rac1/ntsc", "use", mine)
     check("packs: RAC-RS's cannot be deleted here", (packs("rac1/ntsc", "remove", hd)[0][:8], Path(hd).exists()), ("status|1", True))
     check("packs: its own can, and is off then", (packs("rac1/ntsc", "remove", mine)[:2], mine.parent.exists()), (["status|0 ", "on|"], False))
