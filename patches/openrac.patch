@@ -1934,7 +1934,7 @@ index 430cebd4f..15a38c867 100644
      }
  }
 diff --git a/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp b/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
-index ae455c118..66c0927fb 100644
+index ae455c118..52de8b26f 100644
 --- a/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
 +++ b/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
 @@ -199,12 +199,12 @@ void queue_program_parts(Program& p, PipelinePrewarm& w) {
@@ -1962,14 +1962,6 @@ index ae455c118..66c0927fb 100644
      // Queues the pre-raster part as `part` has it, once.
      const auto queue_pre_raster = [&] {
          const bool queued = std::ranges::any_of(w.queue, [&part](const PrewarmJob& job) {
-@@ -972,7 +974,6 @@ float finish_pipelines(double seconds, bool whole) {
-     const double waited = detail::seconds_since(prewarm.load->started);
- 
-     prewarm.load.reset();
--    prewarm.level_loaded = true;
-     lock.unlock();
- 
-     // Said with the time it took, which the loading screen covered.
 diff --git a/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp b/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
 index f33a27c0e..1e8769c83 100644
 --- a/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
@@ -2167,7 +2159,7 @@ index 2e4fb3a2d..34e6b4ad2 100644
  
  }  // namespace openrac::vk
 diff --git a/port/polaris/backends/vulkan/vk_pipeline_keys.h b/port/polaris/backends/vulkan/vk_pipeline_keys.h
-index 0dc912d32..4a5629b7f 100644
+index 0dc912d32..c386aaaa1 100644
 --- a/port/polaris/backends/vulkan/vk_pipeline_keys.h
 +++ b/port/polaris/backends/vulkan/vk_pipeline_keys.h
 @@ -202,7 +202,6 @@ struct PipelinePrewarm {
@@ -2178,15 +2170,16 @@ index 0dc912d32..4a5629b7f 100644
      // The level load that waits for the queue now (vk::finish_pipelines), none outside one.
      struct Load {
          Clock::time_point started;  // When it began to wait.
-@@ -210,7 +209,6 @@ struct PipelinePrewarm {
+@@ -210,7 +209,7 @@ struct PipelinePrewarm {
      };
  
      std::optional<Load> load;
 -    bool level_loaded = false;
++    bool level_loaded = false;           // Once a level is loaded, a draw may do without (draw_meanwhile).
      bool enhanced = false;               // Whether programs drawn only with Enhanced are made too.
      bool stop = false;                   // Set at close: the workers return.
      bool started = false;                // The workers have been started.
-@@ -229,6 +227,7 @@ struct PipelineLibraries {
+@@ -229,6 +228,7 @@ struct PipelineLibraries {
      std::unordered_map<VkPipeline, bool> linked;
      std::uint64_t links = 0;         // Pipelines linked at a draw, since the backend opened.
      std::uint64_t replacements = 0;  // Linked ones a whole one has replaced.
