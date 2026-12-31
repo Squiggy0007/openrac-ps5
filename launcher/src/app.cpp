@@ -1511,7 +1511,7 @@ void App::licences_page() {
     float y = kHeader + 52 - m_scroll;
     head(x, y, "Credits and licences", "Settings");
     static const std::pair<const char*, const char*> all[] = {
-        {"OpenRAC", "The OpenRAC contributors, github.com/OpenRAC/OpenRAC. The games, the disc set-up, and this launcher's look, words and rules, from its launcher. GPL-3.0-or-later; each game's decompilation keeps its own licence."},
+        {"OpenRAC", "The OpenRAC contributors, git.openrac.dev. The games, the disc set-up, and this launcher's look, words and rules, from its launcher. GPL-3.0-or-later; each game's decompilation keeps its own licence."},
         {"The PS5 port", "github.com/Squiggy0007/openrac-ps5, GPL-3.0-or-later. Built on PS5_Vulkan, PS5_Mesa and PS5_PayloadSDK by Mihawk-99, ps5-payload-dev's SDK, Mesa's RADV and RUFFLE5."},
         {"SDL", "Sam Lantinga and the SDL contributors. Zlib licence."},
         {"LZMA SDK", "Igor Pavlov. Public domain."},

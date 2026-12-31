@@ -1,2 +1,6 @@
-- Texture packs install much faster: a pack is written as one file instead of thousands, which the PS5 is very slow to make, and .7z files unpack with 7-Zip's own fast decoder. Packs that are installed already keep working.
-- Packs installed by RAC-RS build 24 are used in place, as before.
+- OpenRAC 1.3.0. The levels are read from your discs again, once: keep the disc images where they are.
+- 120 Hz output on displays that take it.
+- Deadlocked: fights with many effects run faster, and aim markers stay on their targets with a changed Field of View.
+- Going Commando: Aranos, Tabora and Yeedil are drawn as on the PS2, and the sun's flare no longer shows through walls.
+- Up Your Arsenal: rooms are no longer black with Enhanced graphics, sounds are no longer muffled, and bots have many fixes.
+- Menus no longer move when the stick leans a little, and no freeze after a menu closes with a frame cap on.

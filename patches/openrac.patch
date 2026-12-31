@@ -1,5 +1,5 @@
 diff --git a/docs/port/RENDER_PERF.md b/docs/port/RENDER_PERF.md
-index 62c020ba4..38858e15e 100644
+index df90dabaa..41a2f481e 100644
 --- a/docs/port/RENDER_PERF.md
 +++ b/docs/port/RENDER_PERF.md
 @@ -108,6 +108,7 @@ select Normal. `set()` in the tests switches a registry entry on at any detail.
@@ -24,7 +24,7 @@ index c1d4af97c..06a70b84d 100644
    endif()
    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 diff --git a/port/cmake/Window.cmake b/port/cmake/Window.cmake
-index f79e2fac7..df530411a 100644
+index 4258c519d..8b62e475a 100644
 --- a/port/cmake/Window.cmake
 +++ b/port/cmake/Window.cmake
 @@ -90,7 +90,7 @@ target_include_directories(openrac_platform PRIVATE "${PROJECT_SOURCE_DIR}/../sd
@@ -407,7 +407,7 @@ index d0a74f001..d6fe4d0aa 100644
      return 0;
  #endif
 diff --git a/port/game/common/debug/capture.cpp b/port/game/common/debug/capture.cpp
-index a06c59922..f84b3f7af 100644
+index be43ae564..4eea6bbbe 100644
 --- a/port/game/common/debug/capture.cpp
 +++ b/port/game/common/debug/capture.cpp
 @@ -7,6 +7,7 @@
@@ -556,7 +556,7 @@ index a06c59922..f84b3f7af 100644
      std::string error;
      const std::filesystem::path zip = dir / (base + ".zip");
  
-@@ -1224,6 +1303,103 @@ void step_sweep() {
+@@ -1225,6 +1304,103 @@ void step_sweep() {
  
  }  // namespace
  
@@ -726,7 +726,7 @@ index bc9a31cff..7956a8c71 100644
  }
  
 diff --git a/port/game/common/debug/menu_items.cpp b/port/game/common/debug/menu_items.cpp
-index 583642971..279ce42c8 100644
+index 3fd967798..c6931702c 100644
 --- a/port/game/common/debug/menu_items.cpp
 +++ b/port/game/common/debug/menu_items.cpp
 @@ -34,6 +34,7 @@
@@ -737,7 +737,7 @@ index 583642971..279ce42c8 100644
  #include "polaris/assets/textures/pcsx2_pack.h"
  #include "polaris/assets/textures/texture_pack.h"
  #include "polaris/core/settings/enhanced_rendering.h"
-@@ -974,6 +975,9 @@ std::optional<Item> capture_item(Id id, std::uint8_t /*where*/) {
+@@ -998,6 +999,9 @@ std::optional<Item> capture_item(Id id, std::uint8_t /*where*/) {
              it.shown = !capture_pending();
              it.label = std::format("Graphics sweep ({:.0f} s)", settings_sweep_seconds());
              return it;
@@ -747,7 +747,7 @@ index 583642971..279ce42c8 100644
          case Id::SlowCpu:
              it.shown = slow_cpu::available();
              it.value = slow_cpu_name();
-@@ -1153,6 +1157,7 @@ ItemPart item_part(Id id) {
+@@ -1179,6 +1183,7 @@ ItemPart item_part(Id id) {
          case Id::RecordLength:
          case Id::RecordSweep:
          case Id::SlowCpu:
@@ -755,7 +755,7 @@ index 583642971..279ce42c8 100644
              return &capture_item;
          case Id::PhotoModeKeys:
              return &photo_mode_keys_item;
-@@ -1803,6 +1808,12 @@ std::optional<bool> capture_act(Id id, int by) {
+@@ -1836,6 +1841,12 @@ std::optional<bool> capture_act(Id id, int by) {
          case Id::RecordSweep:
              toggle_settings_sweep();
              return true;
@@ -768,7 +768,7 @@ index 583642971..279ce42c8 100644
          case Id::SlowCpu:
              step_slow_cpu(by);
              return false;
-@@ -1955,6 +1966,7 @@ ActPart act_part(Id id) {
+@@ -1990,6 +2001,7 @@ ActPart act_part(Id id) {
          case Id::RecordLength:
          case Id::RecordSweep:
          case Id::SlowCpu:
@@ -777,10 +777,10 @@ index 583642971..279ce42c8 100644
          case Id::Count:  // no entry
              return nullptr;
 diff --git a/port/game/common/debug/overlay.h b/port/game/common/debug/overlay.h
-index 4ad364f1a..6cb360548 100644
+index 778e2bfe0..247dc7563 100644
 --- a/port/game/common/debug/overlay.h
 +++ b/port/game/common/debug/overlay.h
-@@ -739,6 +739,11 @@ std::string capture_badge();
+@@ -735,6 +735,11 @@ std::string capture_badge();
  // the drawer opens, and writes, copies and announces a finished one. Defined in debug/capture.cpp.
  void capture_frame(const Shown& shown);
  
@@ -793,10 +793,10 @@ index 4ad364f1a..6cb360548 100644
  
  // Draws the marks over the game's picture (`shown`): a ring round the selected moby and the
 diff --git a/port/game/common/debug_overlay.cpp b/port/game/common/debug_overlay.cpp
-index 7240a9b2e..51918cff5 100644
+index c09b105fc..617ab77d6 100644
 --- a/port/game/common/debug_overlay.cpp
 +++ b/port/game/common/debug_overlay.cpp
-@@ -1953,10 +1953,19 @@ void draw_prepared(const ImDrawData* data) {
+@@ -1938,10 +1938,19 @@ void draw_prepared(const ImDrawData* data) {
  }
  
  bool prepared_screenshot_pending() {
@@ -818,10 +818,10 @@ index 7240a9b2e..51918cff5 100644
      if (s.shot_tick) {
          const bool photo = s.photo.on;
 diff --git a/port/game/common/frontend.cpp b/port/game/common/frontend.cpp
-index 63441e75f..489490340 100644
+index 854ea6e33..9df4c501f 100644
 --- a/port/game/common/frontend.cpp
 +++ b/port/game/common/frontend.cpp
-@@ -654,7 +654,7 @@ bool start_sdl(const std::string& game_id, std::string& error) {
+@@ -657,7 +657,7 @@ bool start_sdl(const std::string& game_id, std::string& error) {
  #endif
      unsigned subsystems = platform::kVideo | platform::kGamepad;
  
@@ -831,10 +831,10 @@ index 63441e75f..489490340 100644
      subsystems |= platform::kAudio;
  #endif
 diff --git a/port/game/common/frontend/frame.cpp b/port/game/common/frontend/frame.cpp
-index c6b908a05..9921a90e7 100644
+index ff3e365bb..0e9f4cb7a 100644
 --- a/port/game/common/frontend/frame.cpp
 +++ b/port/game/common/frontend/frame.cpp
-@@ -35,6 +35,7 @@
+@@ -34,6 +34,7 @@
  #include "game/common/frontend/frame_internal.h"
  #include "game/common/frontend/input_latency.h"
  #include "game/common/frontend/menu_layers.h"
@@ -842,31 +842,7 @@ index c6b908a05..9921a90e7 100644
  #include "game/common/frontend/pacing.h"
  #include "game/common/frontend/ram_words.h"
  #include "game/common/frontend/state.h"
-@@ -363,6 +364,11 @@ void energy_callback_quads() {
- void keep_effect_corners(Kept& k) {
-     k.prev_effect_corners.clear();
- 
-+    // Only a frame between ticks reads them (scene_effects.cpp), or the motion log.
-+    if (!interpolating() && !motion_log_on()) {
-+        return;
-+    }
-+
-     if (g->render.profile->interpolates_effect_quads() && k.adjacent) {
-         // Each kept quad with an id gives its corners.
-         for (const renderer::EffectQuad& e : k.effects) {
-@@ -387,8 +393,9 @@ void keep_shaped_places(Kept& k, bool adjacent) {
-         k.prev_shaped_places.clear();
-     }
- 
--    // Nothing asks for them where effect quads stay at their tick.
--    if (!g->render.profile->interpolates_effect_quads()) {
-+    // Nothing asks for them where effect quads stay at their tick, or no frame falls between ticks.
-+    if (!g->render.profile->interpolates_effect_quads()
-+        || (!interpolating() && !motion_log_on())) {
-         return;
-     }
- 
-@@ -421,14 +428,18 @@ void forget_tick_parts() {
+@@ -400,19 +401,30 @@ void forget_tick_parts() {
  }
  
  // Keeps the world effects, the sky and the particles the game drew this tick, and
@@ -886,9 +862,22 @@ index c6b908a05..9921a90e7 100644
 -    particle_quads(ram, state);
 +    particle_quads(ram, state, std::move(particles));
      energy_callback_quads();
-     keep_effect_corners(k);
-     k.effects = std::move(g->effects);
-@@ -803,7 +814,11 @@ bool finish_tick(const TickRead& tick, std::optional<stats::Scope>& scene) {
+ 
+     // Even a tick drawn at its endpoint may supply motion to the next picture.
++    // Only a frame between ticks reads it (scene_effects.cpp), or the motion log.
+     if (g->render.profile->interpolates_effect_quads()) {
+-        keep_quad_history(k);
++        if (interpolating() || motion_log_on()) {
++            keep_quad_history(k);
++        } else {
++            k.prev_effect_corners.clear();
++            k.prev_shaped_places.clear();
++            k.shaped_places.clear();
++        }
+     }
+ 
+     // The recorder can reuse the previous picture's storage once its corners have been kept.
+@@ -788,7 +800,11 @@ bool finish_tick(const TickRead& tick, std::optional<stats::Scope>& scene) {
      choose_repeat_frame(tick.level, *tick.debug);
      {
          const stats::Scope part("effects read");
@@ -901,7 +890,7 @@ index c6b908a05..9921a90e7 100644
      }
      report_tick(tick.ram, tick.level);
      scene.reset();
-@@ -911,6 +926,8 @@ void prepare_scene(
+@@ -896,6 +912,8 @@ void prepare_scene(
               .debug = debug}
          );
      }
@@ -932,7 +921,7 @@ index 2deeaddff..e306b7f68 100644
              // picture's sides (mesh.vert), where those parked beside the screen stay unseen. A
              // model with a window of its own (GameProfile::model_window) may stand beside it.
 diff --git a/port/game/common/frontend/particles.cpp b/port/game/common/frontend/particles.cpp
-index 2a1e32a3c..7d03d360d 100644
+index 32e51e98c..a90414fae 100644
 --- a/port/game/common/frontend/particles.cpp
 +++ b/port/game/common/frontend/particles.cpp
 @@ -9,6 +9,7 @@
@@ -943,7 +932,7 @@ index 2a1e32a3c..7d03d360d 100644
  #include <optional>
  #include <span>
  #include <string>
-@@ -738,12 +739,6 @@ void set_particle_st(renderer::EffectQuad& q) {
+@@ -742,12 +743,6 @@ void set_particle_st(renderer::EffectQuad& q) {
      std::memcpy(q.st, st, sizeof(st));
  }
  
@@ -956,7 +945,7 @@ index 2a1e32a3c..7d03d360d 100644
  // Notes particle records as drawn or left out, for OPENRAC_DRAW_COVERAGE, naming each type's
  // update once a frame. Does nothing unless coverage is recorded.
  class ParticleCoverage {
-@@ -933,7 +928,7 @@ std::optional<ParticleItem> line_particle(
+@@ -937,7 +932,7 @@ std::optional<ParticleItem> line_particle(
      q.rigid = false;
      q.untextured = true;
  
@@ -965,7 +954,7 @@ index 2a1e32a3c..7d03d360d 100644
  }
  
  // Sets `q`'s corners as sprite record `r` (kind 0) faces `state`'s camera at depth `z`, its
-@@ -1059,19 +1054,16 @@ bool shape_particle(
+@@ -1063,19 +1058,16 @@ bool shape_particle(
      return ribbon_corners(q, r, state, fade);
  }
  
@@ -993,16 +982,16 @@ index 2a1e32a3c..7d03d360d 100644
  
      // Adds particle `p` as a quad, or notes why it is left out.
      void add(const State::Particle& p) {
-@@ -1092,7 +1084,7 @@ public:
-             // A line with no width adds nothing.
-             if (auto item = line_particle(p, state, m_coverage)) {
-                 item->quad.view = p.view;
+@@ -1102,7 +1094,7 @@ public:
+                     write_depth(item->quad);
+                 }
+ 
 -                m_items.push_back(*item);
 +                m_built.items.push_back(*item);
              }
  
              return;
-@@ -1114,11 +1106,6 @@ public:
+@@ -1124,11 +1116,6 @@ public:
              return;
          }
  
@@ -1014,7 +1003,22 @@ index 2a1e32a3c..7d03d360d 100644
          q.state = particle_state(r[3]);  // byte 3 is the blend (assumed)
          q.id = p.id;
          q.view = p.view;
-@@ -1131,57 +1118,96 @@ public:
+@@ -1136,42 +1123,46 @@ public:
+         q.owners = g->render.profile->particle_owners(p.record);
+         q.rigid = kind != 3;
+ 
+-        const auto alpha = g->particle_alphas.find(q.key);
+-
+-        // Every corner has colour 1's alpha.
+-        if (alpha != g->particle_alphas.end()
+-            && particle_depth::writes(q.rgba[0] >> 24, alpha->second)) {
+-            write_depth(q);
+-        }
++        // Every corner has colour 1's alpha; whether it writes its depth its texture tells too.
++        const auto alpha = static_cast<std::uint8_t>(q.rgba[0] >> 24);
+ 
+         // Made by a moby a mod draws as energy: in its colour, a sprite or flat quad larger.
+         if (const auto look = m_looks.of(p)) {
              energy::apply(q, *look, kind != 3);
          }
  
@@ -1024,6 +1028,7 @@ index 2a1e32a3c..7d03d360d 100644
 +             .pixels = p.pixels,
 +             .clut = p.clut,
 +             .log2_side = p.log2_side,
++             .alpha = alpha,
 +             .quad = q}
 +        );
      }
@@ -1032,21 +1037,31 @@ index 2a1e32a3c..7d03d360d 100644
 -    void finish() {
 -        stats::gauge("particle texture resolves", double(m_texture_resolves));
 -        stats::gauge("particle texture reuse", m_reuse_textures ? 1 : 0);
--        // Back to front, as the game draws them.
 +    // Returns the quads with their order back to front, as the game draws them.
 +    ParticleItems finish() {
-+        m_built.order.resize(m_built.items.size());
-+        std::iota(m_built.order.begin(), m_built.order.end(), 0u);
++        std::vector<ParticleItem>& items = m_built.items;
++        std::vector<std::uint32_t>& order = m_built.order;
++
++        order.resize(items.size());
++        std::iota(order.begin(), order.end(), 0u);
+ 
+-        // Back to front, as the game draws them.
 +        // The places are sorted, not the quads, which are large.
-         std::stable_sort(
--            m_items.begin(), m_items.end(), [](const ParticleItem& a, const ParticleItem& b) {
--                return a.depth > b.depth;
-+            m_built.order.begin(),
-+            m_built.order.end(),
-+            [this](std::uint32_t a, std::uint32_t b) {
-+                return m_built.items[a].depth > m_built.items[b].depth;
-             }
-         );
+         if (m_depth_writes) {
+             // In its steps of depth, the last slot first: the order says which one hides the other.
+-            std::ranges::reverse(m_items);
+-            std::ranges::stable_sort(m_items, std::ranges::greater{}, [](const ParticleItem& item) {
+-                return particle_depth::step(static_cast<int>(item.depth * 4096.0f));
++            std::ranges::reverse(order);
++            std::ranges::stable_sort(order, std::ranges::greater{}, [&items](std::uint32_t i) {
++                return particle_depth::step(static_cast<int>(items[i].depth * 4096.0f));
+             });
+         } else {
+-            std::ranges::stable_sort(m_items, std::ranges::greater{}, &ParticleItem::depth);
++            std::ranges::stable_sort(order, std::ranges::greater{}, [&items](std::uint32_t i) {
++                return items[i].depth;
++            });
+         }
  
 -        // The sorted quads join the frame's effects.
 -        for (const ParticleItem& it : m_items) {
@@ -1056,6 +1071,10 @@ index 2a1e32a3c..7d03d360d 100644
      }
  
  private:
+@@ -1184,38 +1175,83 @@ private:
+         }
+     }
+ 
 -    // Sets `q`'s texture to particle `p`'s. False when the texture is not in memory (key 0).
 -    bool texture(renderer::EffectQuad& q, const State::Particle& p) {
 -        // Makes or finds the texture of texels `pixels` and CLUT `palette`, counting each call.
@@ -1063,6 +1082,8 @@ index 2a1e32a3c..7d03d360d 100644
 -            ++m_texture_resolves;
 -            return particle_texture(m_ram, pixels, palette, m_texture_side);
 -        };
++    // True when bright particles hide those drawn after them (GameProfile::particles_write_depth).
++    const bool m_depth_writes = g->render.profile->particles_write_depth();
 +    const host::GameState& m_tick;  // The tick's state; the caller's, for the frame.
 +    ParticleLooks m_looks;          // The energy looks particles take.
 +    ParticleCoverage m_coverage;    // The coverage notes.
@@ -1088,6 +1109,8 @@ index 2a1e32a3c..7d03d360d 100644
 -    std::span<const std::uint8_t> m_ram;  // The game's memory; the caller's, for the frame.
 -    const host::GameState& m_tick;        // The tick's state; the caller's, for the frame.
 -    bool m_reuse_textures = false;        // True when textures resolve through m_texture_cache.
+-    // True when bright particles hide those drawn after them (GameProfile::particles_write_depth).
+-    const bool m_depth_writes = g->render.profile->particles_write_depth();
 +    return quads.finish();
 +}
 +
@@ -1115,6 +1138,8 @@ index 2a1e32a3c..7d03d360d 100644
 +        return particle_texture(ram, pixels, palette, side);
 +    };
 +
++    const bool depth_writes = g->render.profile->particles_write_depth();
++
 +    g->effects.reserve(g->effects.size() + built.items.size());
 +
 +    // The sorted quads join the frame's effects.
@@ -1138,6 +1163,15 @@ index 2a1e32a3c..7d03d360d 100644
 +        if (key != 0) {
 +            g->effects.push_back(item.quad);
 +            g->effects.back().key = key;
++
++            const auto alpha = depth_writes ? g->particle_alphas.find(key) : g->particle_alphas.end();
++
++            // Opaque: it hides what is drawn after it.
++            if (alpha != g->particle_alphas.end()
++                && particle_depth::writes(item.alpha, alpha->second)) {
++                particle_depth::set_test(g->effects.back().state);
++                g->effects.back().in_turn = true;
++            }
 +        }
 +    }
 +
@@ -1147,7 +1181,7 @@ index 2a1e32a3c..7d03d360d 100644
  
  }  // namespace
  
-@@ -1192,7 +1218,11 @@ private:
+@@ -1226,7 +1262,11 @@ private:
  // game does on screen), turned by its rotation byte; a flat quad lies in the world's XY plane; a
  // ribbon joins its two ends across the view; a line (kind 2) is an untextured one-pixel strip
  // between its two ends, drawn with the colours of its records.
@@ -1160,7 +1194,7 @@ index 2a1e32a3c..7d03d360d 100644
      // A stats switch, read once: hash every particle's texture, the reference for the reuse.
      static const bool& texture_reference = stats::probe(
          "OPENRAC_VK_PARTICLE_TEXTURE_REUSE_OFF",
-@@ -1211,16 +1241,32 @@ void particle_quads(std::span<const std::uint8_t> ram, const host::GameState& st
+@@ -1245,16 +1285,32 @@ void particle_quads(std::span<const std::uint8_t> ram, const host::GameState& st
          forget_arrived(g->particle_waits, g->particle_textures);
      }
  
@@ -1200,18 +1234,18 @@ index 2a1e32a3c..7d03d360d 100644
 +
  }  // namespace openrac::frontend
 diff --git a/port/game/common/frontend/prepare_draws.cpp b/port/game/common/frontend/prepare_draws.cpp
-index 0b84d03e1..4e18f9934 100644
+index 952984c4b..72c9041d3 100644
 --- a/port/game/common/frontend/prepare_draws.cpp
 +++ b/port/game/common/frontend/prepare_draws.cpp
-@@ -312,6 +312,7 @@ void prepare_draws() {
- 
+@@ -313,6 +313,7 @@ void prepare_draws() {
+     g->making_draws = menus || g->programs_ahead.has_value();
      wait.finish();
      g->pictures_ready.reset();
 +    g->empty_pictures = 0;
  
      // The visible menu frames exercise first draws without rendering three extra copies.
-     if (g->preparing_menu && enhanced()) {
-@@ -369,6 +370,18 @@ void prepare_picture() {
+     if (g->making_draws && !g->playable && enhanced()) {
+@@ -377,6 +378,18 @@ void prepare_picture() {
          };
  
          draw_unseen();
@@ -1231,10 +1265,10 @@ index 0b84d03e1..4e18f9934 100644
      }
  
 diff --git a/port/game/common/frontend/scene_frame.cpp b/port/game/common/frontend/scene_frame.cpp
-index 619398b97..02055db61 100644
+index d836d731a..d02e6568a 100644
 --- a/port/game/common/frontend/scene_frame.cpp
 +++ b/port/game/common/frontend/scene_frame.cpp
-@@ -1051,6 +1051,13 @@ bool draw_world(SceneFrame& frame) {
+@@ -1048,6 +1048,13 @@ bool draw_world(SceneFrame& frame) {
  
      ColourFinish finish = colour_finish(frame, enhanced);
  
@@ -1249,7 +1283,7 @@ index 619398b97..02055db61 100644
          begin_temporal(frame, target, finish.run, finish.wanted);
  
 diff --git a/port/game/common/frontend/scene_hud.cpp b/port/game/common/frontend/scene_hud.cpp
-index 800efefb3..55a95b747 100644
+index fc7dc4386..a72594e89 100644
 --- a/port/game/common/frontend/scene_hud.cpp
 +++ b/port/game/common/frontend/scene_hud.cpp
 @@ -10,6 +10,7 @@
@@ -1275,10 +1309,10 @@ index 800efefb3..55a95b747 100644
      // A split screen's world is its players' pictures. Those the 2D path draws at their place are not
      // on the frame yet, so all of them are put on the copy: without them it is the clear colour alone.
 diff --git a/port/game/common/frontend/state.h b/port/game/common/frontend/state.h
-index 058fc7c10..64578e235 100644
+index 35e247bfc..6bca7b753 100644
 --- a/port/game/common/frontend/state.h
 +++ b/port/game/common/frontend/state.h
-@@ -326,6 +326,23 @@ struct DecodedDisplayList {
+@@ -329,6 +329,24 @@ struct DecodedDisplayList {
  
  // The producer's next scene while the worker owns the previous rendered snapshot.
  // Only the game thread touches this single optional slot; frame() consumes it after finish_render().
@@ -1289,6 +1323,7 @@ index 058fc7c10..64578e235 100644
 +    std::uint32_t pixels = 0;    // Its texels' address in the game's memory.
 +    std::uint32_t clut = 0;      // Its palette's.
 +    int log2_side = 0;           // Its texture's side.
++    std::uint8_t alpha = 0;      // Its first colour's alpha, before a mod's look.
 +    renderer::EffectQuad quad;   // The quad; its key is set as it is placed.
 +};
 +
@@ -1302,7 +1337,7 @@ index 058fc7c10..64578e235 100644
  struct PreparedTick {
      host::GameState state;           // Owned camera, visibility and game-object values.
      std::optional<TickMobys> mobys;  // Owned instances and poses for that camera.
-@@ -333,6 +350,8 @@ struct PreparedTick {
+@@ -336,6 +354,8 @@ struct PreparedTick {
      TickDisplayList display_list;
      // That list decoded ahead of the tick, when it was.
      std::optional<DecodedDisplayList> decoded;
@@ -1311,16 +1346,16 @@ index 058fc7c10..64578e235 100644
      int level = -1;      // Pins the interpretation to the loaded level's immutable models.
      double seconds = 0;  // CPU capture wall time, measured before the graphics handoff.
  };
-@@ -539,6 +558,8 @@ struct State {
-     int loaded = -2;  // the level whose geometry is uploaded; -2 none
-     // The level whose Enhanced pictures have all their shaders (frontend/prepare_draws.cpp).
-     std::optional<int> pictures_ready;
+@@ -552,6 +572,8 @@ struct State {
+     bool playable = false;
+     // The programs of the whole game, on a first run until all are made (frontend/prepare_draws.cpp).
+     std::optional<enhanced::ProgramsAhead> programs_ahead;
 +    // The ticks in a row whose unseen picture came out empty (prepare_picture).
 +    int empty_pictures = 0;
-     // The window thread polls the menu's outstanding driver work once per tick.
-     bool preparing_menu = false;
      // The next window frame's number.
-@@ -888,7 +909,17 @@ void sky_sprite_quads(const host::GameState& state);
+     std::uint64_t index = 0;
+     // Images sent outside the display list, kept for each renderer made by use_level.
+@@ -953,7 +975,17 @@ void sky_sprite_quads(const host::GameState& state);
  
  // The particles the game drew since the last frame, as effect quads back to front, seen from
  // `state`'s camera; their textures read from `ram` (frontend/world.cpp).
@@ -1340,10 +1375,10 @@ index 058fc7c10..64578e235 100644
  // Whether the frame cap lets a frame start now (frontend/interpolation.cpp).
  bool frame_due(std::chrono::steady_clock::time_point now);
 diff --git a/port/game/common/frontend/world.cpp b/port/game/common/frontend/world.cpp
-index 820e0ac18..1fa0d7952 100644
+index 62228818b..4248d2d14 100644
 --- a/port/game/common/frontend/world.cpp
 +++ b/port/game/common/frontend/world.cpp
-@@ -1167,6 +1167,35 @@ void use_level(int number) {
+@@ -1174,6 +1174,35 @@ void use_level(int number) {
      });
      require_hud(hud_ready, error);
  
@@ -1380,10 +1415,10 @@ index 820e0ac18..1fa0d7952 100644
      crash::level_breadcrumb("level pipelines", wanted);
      prepare_draws();
 diff --git a/port/game/common/menu_catalog.cpp b/port/game/common/menu_catalog.cpp
-index f05232a72..28d25399f 100644
+index cffa54550..f08a4f365 100644
 --- a/port/game/common/menu_catalog.cpp
 +++ b/port/game/common/menu_catalog.cpp
-@@ -346,6 +346,10 @@ constexpr Entry kEntries[] = {
+@@ -352,6 +352,10 @@ constexpr Entry kEntries[] = {
      {Id::SlowCpu, Tab::Developer, "Performance", kChoice, kA, "Simulate slow CPU",
       "Makes each frame's work take longer, as on a weaker device's processor, to test how the "
       "game copes."},
@@ -1394,7 +1429,7 @@ index f05232a72..28d25399f 100644
      // ---- Storage ----
      {Id::FilePlaces, Tab::Files, "This game's folders", kPanel, kA, "Folders",
       "Where OpenRAC keeps what it saves. Pick a row to open its folder; when it cannot be "
-@@ -513,6 +517,7 @@ constexpr std::array<const char*, kIds> kOptionNames = {
+@@ -521,6 +525,7 @@ constexpr std::array<const char*, kIds> kOptionNames = {
      "record_length",
      "record_sweep",
      "slow_cpu",
@@ -1403,10 +1438,10 @@ index f05232a72..28d25399f 100644
      "quit",
  };
 diff --git a/port/game/common/menu_catalog.h b/port/game/common/menu_catalog.h
-index edb42d52d..f1664f208 100644
+index a5251fa2c..998e4f4eb 100644
 --- a/port/game/common/menu_catalog.h
 +++ b/port/game/common/menu_catalog.h
-@@ -182,6 +182,7 @@ enum class Id : std::uint8_t {
+@@ -184,6 +184,7 @@ enum class Id : std::uint8_t {
      RecordLength,
      RecordSweep,
      SlowCpu,
@@ -1544,7 +1579,7 @@ index 7eabf60c2..0ffaafdc8 100644
              return static_cast<EnhancedPreset>(n);
          }
 diff --git a/port/game/common/settings.h b/port/game/common/settings.h
-index 4787d78c7..44bcfaddc 100644
+index 9cfaeb46a..a13c23fba 100644
 --- a/port/game/common/settings.h
 +++ b/port/game/common/settings.h
 @@ -339,7 +339,11 @@ struct Settings {
@@ -1703,7 +1738,7 @@ index 904a9494f..a3190e840 100644
  
  std::size_t TexturePool::size() const {
 diff --git a/port/polaris/assets/textures/texture_pool.h b/port/polaris/assets/textures/texture_pool.h
-index b6bedb5ac..85136f9d6 100644
+index 0cf001036..7322e2ccf 100644
 --- a/port/polaris/assets/textures/texture_pool.h
 +++ b/port/polaris/assets/textures/texture_pool.h
 @@ -230,8 +230,9 @@ public:
@@ -1737,7 +1772,7 @@ index b6bedb5ac..85136f9d6 100644
      // The same for a texture a PCSX2 pack replaced: 10 s at 120 fps. Its picture is big to upload
      // again, and a game that cycles textures (an animation, a palette) brings it back.
      static constexpr std::uint32_t kKeepPcsx2Frames = 1200;
-@@ -535,6 +540,11 @@ private:
+@@ -548,6 +553,11 @@ private:
      void rest_field(Entry& e, TextureHandle handle);
      // The uploads and fields not used for a while, retired.
      void retire_unused();
@@ -1783,7 +1818,7 @@ index a81dffd1f..f5e6f703b 100644
          VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
          static_cast<int>(ranges.front().count),
 diff --git a/port/polaris/backends/vulkan/draw/vk_draw.cpp b/port/polaris/backends/vulkan/draw/vk_draw.cpp
-index 129cbdcb3..e6a373c14 100644
+index af426d867..ba995c6e5 100644
 --- a/port/polaris/backends/vulkan/draw/vk_draw.cpp
 +++ b/port/polaris/backends/vulkan/draw/vk_draw.cpp
 @@ -7,6 +7,7 @@
@@ -1835,10 +1870,10 @@ index 129cbdcb3..e6a373c14 100644
                m_profile != nullptr && std::exchange(submission_scope().previous_draw, false)
            ),
 diff --git a/port/polaris/backends/vulkan/pipelines/programs.cpp b/port/polaris/backends/vulkan/pipelines/programs.cpp
-index d5d122b19..4ecefb6a7 100644
+index 430cebd4f..15a38c867 100644
 --- a/port/polaris/backends/vulkan/pipelines/programs.cpp
 +++ b/port/polaris/backends/vulkan/pipelines/programs.cpp
-@@ -971,12 +971,45 @@ void mark_uniforms(Program& p, std::size_t offset) {
+@@ -974,12 +974,45 @@ void mark_uniforms(Program& p, std::size_t offset) {
      }
  }
  
@@ -1885,7 +1920,7 @@ index d5d122b19..4ecefb6a7 100644
          ++g->submission.uniform_writes_skipped;
          return;
      }
-@@ -1048,6 +1081,12 @@ void set_uniform(Program& p, int location, std::span<const std::byte> values) {
+@@ -1051,6 +1084,12 @@ void set_uniform(Program& p, int location, std::span<const std::byte> values) {
          const auto value = values.subspan(from, std::min(element, values.size() - from));
  
          write_uniform(p, at, value.data(), value.size());
@@ -1899,10 +1934,10 @@ index d5d122b19..4ecefb6a7 100644
      }
  }
 diff --git a/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp b/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
-index 234d4f14b..44cb84d0e 100644
+index ae455c118..66c0927fb 100644
 --- a/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
 +++ b/port/polaris/backends/vulkan/pipelines/vk_pipeline_prewarm.cpp
-@@ -183,16 +183,18 @@ void queue_program_parts(const Program& p, PipelinePrewarm& w) {
+@@ -199,12 +199,12 @@ void queue_program_parts(Program& p, PipelinePrewarm& w) {
  
      std::memset(&part, 0, sizeof part);
      part.program = p.serial;
@@ -1918,13 +1953,16 @@ index 234d4f14b..44cb84d0e 100644
      if (!l.fragment.contains(key_bytes(part))) {
          w.queue.push_front({part, p.vertex, p.fragment, p.layout, PrewarmPart::Fragment});
      }
+@@ -226,6 +226,8 @@ void queue_program_parts(Program& p, PipelinePrewarm& w) {
+         part.clamp_colour = 0;
+     }
  
 +    part.viewports = 1;
 +
      // Queues the pre-raster part as `part` has it, once.
      const auto queue_pre_raster = [&] {
          const bool queued = std::ranges::any_of(w.queue, [&part](const PrewarmJob& job) {
-@@ -792,7 +794,6 @@ float finish_pipelines(double seconds, bool whole) {
+@@ -972,7 +974,6 @@ float finish_pipelines(double seconds, bool whole) {
      const double waited = detail::seconds_since(prewarm.load->started);
  
      prewarm.load.reset();
@@ -1933,10 +1971,10 @@ index 234d4f14b..44cb84d0e 100644
  
      // Said with the time it took, which the loading screen covered.
 diff --git a/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp b/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
-index b9fbe583e..a1cc53247 100644
+index f33a27c0e..1e8769c83 100644
 --- a/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
 +++ b/port/polaris/backends/vulkan/pipelines/vk_pipelines.cpp
-@@ -910,8 +910,8 @@ std::optional<VkPipeline> prewarm_take(const PipelineKey& k, std::uint64_t hash)
+@@ -909,8 +909,8 @@ std::optional<VkPipeline> prewarm_take(const PipelineKey& k, std::uint64_t hash)
      }
  }
  
@@ -1947,7 +1985,7 @@ index b9fbe583e..a1cc53247 100644
  VkPipeline library_take(const PipelineKey& l, LibraryPart part) {
      const PrewarmPart job = prewarm_part(part);
      auto& table = library_table(part);
-@@ -939,8 +939,13 @@ VkPipeline library_take(const PipelineKey& l, LibraryPart part) {
+@@ -938,8 +938,13 @@ VkPipeline library_take(const PipelineKey& l, LibraryPart part) {
              return found->second;
          }
  
@@ -1963,7 +2001,7 @@ index b9fbe583e..a1cc53247 100644
              return VK_NULL_HANDLE;
          }
  
-@@ -967,6 +972,11 @@ VkPipeline library_for(
+@@ -966,6 +971,11 @@ VkPipeline library_for(
          k, p.vertex, fragment, shader ? p.layout : VK_NULL_HANDLE, library_flag(part)
      );
  
@@ -1975,7 +2013,7 @@ index b9fbe583e..a1cc53247 100644
      // Refused: the draw makes the whole pipeline instead.
      if (made != VK_NULL_HANDLE) {
          library_table(part).emplace(key_bytes(l), made);
-@@ -976,16 +986,13 @@ VkPipeline library_for(
+@@ -975,16 +985,13 @@ VkPipeline library_for(
  }
  
  // Queues the whole pipeline of key `k` for a worker once, unless it is being made or queued
@@ -1995,7 +2033,7 @@ index b9fbe583e..a1cc53247 100644
          && std::ranges::none_of(w.queue, [&k](const PrewarmJob& job) {
                 return job.part == PrewarmPart::Whole && same_key(job.key, k);
             })) {
-@@ -1047,10 +1054,11 @@ VkPipeline link_pipeline(Program& p, const PipelineKey& k, VkShaderModule fragme
+@@ -1046,10 +1053,11 @@ VkPipeline link_pipeline(Program& p, const PipelineKey& k, VkShaderModule fragme
      ++g->libraries.links;
      ++g->submission.pipelines_linked;
  
@@ -2010,7 +2048,7 @@ index b9fbe583e..a1cc53247 100644
      }
  
      return pipeline;
-@@ -1099,7 +1107,7 @@ namespace {
+@@ -1097,7 +1105,7 @@ namespace {
  
  // A pre-warm worker: makes each queued job's pipeline or part, in order, until stop is set, or as a
  // `helper` until the whole game's are made. Runs on its own thread (PipelinePrewarm::workers) and touches nothing but `w` and the device.
@@ -2019,7 +2057,7 @@ index b9fbe583e..a1cc53247 100644
      profiling::thread_name("Pipeline warmup");
      std::unique_lock lock(w.mutex);
  
-@@ -1109,16 +1117,24 @@ void run_prewarm_worker(PipelinePrewarm& w, bool helper) {
+@@ -1107,16 +1115,24 @@ void run_prewarm_worker(PipelinePrewarm& w, bool helper) {
              return w.stop || (helper && !w.whole_game);
          };
  
@@ -2047,7 +2085,7 @@ index b9fbe583e..a1cc53247 100644
          w.making.emplace_back(job.key, job.part);
  
          // The pipeline is made without the lock, so a draw may queue, find or wait meanwhile.
-@@ -1139,11 +1155,13 @@ void run_prewarm_worker(PipelinePrewarm& w, bool helper) {
+@@ -1137,11 +1153,13 @@ void run_prewarm_worker(PipelinePrewarm& w, bool helper) {
      }
  }
  
@@ -2064,7 +2102,7 @@ index b9fbe583e..a1cc53247 100644
      }
  }
  
-@@ -1166,6 +1184,11 @@ void start_workers(PipelinePrewarm& w) {
+@@ -1164,6 +1182,11 @@ void start_workers(PipelinePrewarm& w) {
      }
  
      add_workers(w, worker_count(), false);
@@ -2077,10 +2115,10 @@ index b9fbe583e..a1cc53247 100644
  }
  
 diff --git a/port/polaris/backends/vulkan/presentation/vk_present.cpp b/port/polaris/backends/vulkan/presentation/vk_present.cpp
-index d57e9ca3e..6957c4fc6 100644
+index 4644bcf1d..8d76d5d05 100644
 --- a/port/polaris/backends/vulkan/presentation/vk_present.cpp
 +++ b/port/polaris/backends/vulkan/presentation/vk_present.cpp
-@@ -654,6 +654,12 @@ void publish_counters() {
+@@ -650,6 +650,12 @@ void publish_counters() {
          );
      }
  
@@ -2094,10 +2132,10 @@ index d57e9ca3e..6957c4fc6 100644
      stats::gauge("pipeline_compile_s", g->pipeline_compile_s.load(std::memory_order_relaxed));
      stats::gauge(
 diff --git a/port/polaris/backends/vulkan/vk.cpp b/port/polaris/backends/vulkan/vk.cpp
-index 37e09d4ea..0f60468a8 100644
+index fa817f037..2512ca74e 100644
 --- a/port/polaris/backends/vulkan/vk.cpp
 +++ b/port/polaris/backends/vulkan/vk.cpp
-@@ -541,8 +541,7 @@ bool draw_short_indexed_instances(unsigned first, unsigned count, int instances,
+@@ -542,8 +542,7 @@ bool draw_short_indexed_instances(unsigned first, unsigned count, int instances,
          return false;
      }
  
@@ -2107,7 +2145,7 @@ index 37e09d4ea..0f60468a8 100644
      draw(
          VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
          static_cast<int>(count),
-@@ -978,4 +977,8 @@ bool split_pass_timing() {
+@@ -988,4 +987,8 @@ bool split_pass_timing() {
      return g != nullptr && g->split_pass_timing;
  }
  
@@ -2117,10 +2155,10 @@ index 37e09d4ea..0f60468a8 100644
 +
  }  // namespace openrac::vk
 diff --git a/port/polaris/backends/vulkan/vk.h b/port/polaris/backends/vulkan/vk.h
-index 2c258172f..e7bb7784b 100644
+index 2e4fb3a2d..34e6b4ad2 100644
 --- a/port/polaris/backends/vulkan/vk.h
 +++ b/port/polaris/backends/vulkan/vk.h
-@@ -586,5 +586,7 @@ std::uint32_t vendor_id();
+@@ -591,5 +591,7 @@ std::uint32_t vendor_id();
  // again (the frame is slower while it is on). Off by default; OPENRAC_GPU_PASS_TIMING turns it on.
  // Without it, a performance capture splits one frame in a few (stats::set_pass_sampling).
  bool split_pass_timing();
@@ -2129,10 +2167,10 @@ index 2c258172f..e7bb7784b 100644
  
  }  // namespace openrac::vk
 diff --git a/port/polaris/backends/vulkan/vk_pipeline_keys.h b/port/polaris/backends/vulkan/vk_pipeline_keys.h
-index 699aec402..1e8c1d2e5 100644
+index 0dc912d32..4a5629b7f 100644
 --- a/port/polaris/backends/vulkan/vk_pipeline_keys.h
 +++ b/port/polaris/backends/vulkan/vk_pipeline_keys.h
-@@ -204,7 +204,6 @@ struct PipelinePrewarm {
+@@ -202,7 +202,6 @@ struct PipelinePrewarm {
      std::vector<PrewarmDone> ready;  // Made, not yet taken by the thread that draws.
      std::uint64_t made = 0;  // Pipelines and parts the workers have made since the backend opened.
  
@@ -2140,7 +2178,7 @@ index 699aec402..1e8c1d2e5 100644
      // The level load that waits for the queue now (vk::finish_pipelines), none outside one.
      struct Load {
          Clock::time_point started;  // When it began to wait.
-@@ -212,7 +211,6 @@ struct PipelinePrewarm {
+@@ -210,7 +209,6 @@ struct PipelinePrewarm {
      };
  
      std::optional<Load> load;
@@ -2148,7 +2186,7 @@ index 699aec402..1e8c1d2e5 100644
      bool enhanced = false;               // Whether programs drawn only with Enhanced are made too.
      bool stop = false;                   // Set at close: the workers return.
      bool started = false;                // The workers have been started.
-@@ -231,6 +229,7 @@ struct PipelineLibraries {
+@@ -229,6 +227,7 @@ struct PipelineLibraries {
      std::unordered_map<VkPipeline, bool> linked;
      std::uint64_t links = 0;         // Pipelines linked at a draw, since the backend opened.
      std::uint64_t replacements = 0;  // Linked ones a whole one has replaced.
@@ -2185,7 +2223,7 @@ index f3ce80c2a..58b5ff38b 100644
          },
          ColourAttachments::ColourDepth,
 diff --git a/port/polaris/core/settings/render_opt.cpp b/port/polaris/core/settings/render_opt.cpp
-index 58eb7a109..7f2861fd3 100644
+index ccea99be9..8f1173a76 100644
 --- a/port/polaris/core/settings/render_opt.cpp
 +++ b/port/polaris/core/settings/render_opt.cpp
 @@ -222,6 +222,11 @@ constexpr std::array<Entry, kOptCount> kEntries = {{
@@ -2201,7 +2239,7 @@ index 58eb7a109..7f2861fd3 100644
       "with shadow-far-alternate, one far sun cascade a frame: 1 every other frame, 2 and 3 every fourth",
       true, Tolerance{0.25, 255}, EffectsDetail::Low},
 diff --git a/port/polaris/core/settings/render_opt.h b/port/polaris/core/settings/render_opt.h
-index 2d0047312..8f5a63982 100644
+index 80ef09c79..9827a0418 100644
 --- a/port/polaris/core/settings/render_opt.h
 +++ b/port/polaris/core/settings/render_opt.h
 @@ -116,6 +116,8 @@ enum class Opt : std::uint8_t {
@@ -3372,7 +3410,7 @@ index eaa6f1551..0eb0f565e 100644
  }
  }  // namespace openrac::test::water
 diff --git a/port/polaris/enhanced/tools/baker/sources/activation.h b/port/polaris/enhanced/tools/baker/sources/activation.h
-index 97a3a3621..104e2c096 100644
+index 2197e5c73..1fdbe821c 100644
 --- a/port/polaris/enhanced/tools/baker/sources/activation.h
 +++ b/port/polaris/enhanced/tools/baker/sources/activation.h
 @@ -27,7 +27,7 @@ bool bake_identity_supported(std::string_view game, std::string_view version);
@@ -3383,7 +3421,7 @@ index 97a3a3621..104e2c096 100644
 +// Commando, 55 for Up Your Arsenal (its multiplayer maps).
  int highest_level(std::string_view game);
  
- // The lighting inputs a bake is made for; the runtime checks a bake against them.
+ // Bump when the reading or use of Up Your Arsenal's placed lights changes its bakes.
 diff --git a/port/polaris/enhanced/viewer/area_light_overlay.cpp b/port/polaris/enhanced/viewer/area_light_overlay.cpp
 index 1eb702d32..1fa1d0a91 100644
 --- a/port/polaris/enhanced/viewer/area_light_overlay.cpp
@@ -3585,10 +3623,10 @@ index 41f886911..63771daf7 100644
      void read_look_regions(const std::vector<ProbeLookRegion>& regions);
      // Applies the starting view and sphere settings of OPENRAC_PROBE_VIEW, OPENRAC_PROBE_BACKLIGHT
 diff --git a/port/polaris/enhanced/viewer/probe_lighting_load.cpp b/port/polaris/enhanced/viewer/probe_lighting_load.cpp
-index 8fb351860..30c885623 100644
+index 2087a66a5..062fde33e 100644
 --- a/port/polaris/enhanced/viewer/probe_lighting_load.cpp
 +++ b/port/polaris/enhanced/viewer/probe_lighting_load.cpp
-@@ -423,6 +423,12 @@ ProbeBakeRead read_bake(
+@@ -431,6 +431,12 @@ ProbeBakeRead read_bake(
          }
      }
  
@@ -3601,7 +3639,7 @@ index 8fb351860..30c885623 100644
      read.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
  
      return read;
-@@ -544,6 +550,17 @@ void ProbeLighting::poll_load() {
+@@ -552,6 +558,17 @@ void ProbeLighting::poll_load() {
      }
  }
  
@@ -3619,7 +3657,7 @@ index 8fb351860..30c885623 100644
  void ProbeLighting::cancel_load() {
      // Ask a running background read to stop.
      if (m_cancel_read) {
-@@ -569,7 +586,6 @@ void ProbeLighting::finish_load(ProbeBakeRead read) {
+@@ -577,7 +594,6 @@ void ProbeLighting::finish_load(ProbeBakeRead read) {
      const auto start = std::chrono::steady_clock::now();
      const auto& expected = read.expected;
      const auto& volume = read.volume;
@@ -3627,7 +3665,7 @@ index 8fb351860..30c885623 100644
  
      upload_read(read);
  
-@@ -579,7 +595,7 @@ void ProbeLighting::finish_load(ProbeBakeRead read) {
+@@ -587,7 +603,7 @@ void ProbeLighting::finish_load(ProbeBakeRead read) {
  
      m_sunlight_scale = expected.bake.sunlight_scale;
      m_directional_light_gains = read.directional_light_gains;
@@ -3636,7 +3674,7 @@ index 8fb351860..30c885623 100644
      m_sunlight_direction = expected.bake.sunlight_direction;
  
      // Report overrides after verification so a stale bake cannot claim the new direction.
-@@ -620,19 +636,16 @@ void ProbeLighting::finish_load(ProbeBakeRead read) {
+@@ -628,19 +644,16 @@ void ProbeLighting::finish_load(ProbeBakeRead read) {
      );
  }
  
@@ -3886,7 +3924,7 @@ index 048724699..afe39c338 100644
 +    );
  }
 diff --git a/port/polaris/features/scene/level_group_draw.cpp b/port/polaris/features/scene/level_group_draw.cpp
-index fa2ff71df..3444fc3fd 100644
+index 2ee554be8..43b31a8e2 100644
 --- a/port/polaris/features/scene/level_group_draw.cpp
 +++ b/port/polaris/features/scene/level_group_draw.cpp
 @@ -94,6 +94,13 @@ void LevelScene::draw_visible_group(VisibleLayer& drawn, VisibleStep& step, std:
@@ -3904,18 +3942,10 @@ index fa2ff71df..3444fc3fd 100644
  
      // Count the groups let through when profiling.
 diff --git a/port/polaris/features/scene/level_layer_draw.cpp b/port/polaris/features/scene/level_layer_draw.cpp
-index 43aa753bd..3ebdf5a68 100644
+index 6f3a54549..e89d230d2 100644
 --- a/port/polaris/features/scene/level_layer_draw.cpp
 +++ b/port/polaris/features/scene/level_layer_draw.cpp
-@@ -4,6 +4,7 @@
- // The steps of one layer's draw (LevelScene): the shaders, the lights and the state of each step.
- 
- #include <algorithm>
-+#include <chrono>
- #include <array>
- #include <chrono>
- #include <functional>
-@@ -12,6 +13,7 @@
+@@ -12,6 +12,7 @@
  #include <stdexcept>
  
  #include "common/stats.h"
@@ -3923,7 +3953,7 @@ index 43aa753bd..3ebdf5a68 100644
  #include "polaris/core/frame/colour_graph.h"
  #include "polaris/core/precise_depth.h"
  #include "polaris/core/settings/enhanced_rendering.h"
-@@ -430,7 +432,16 @@ void LevelScene::time_visible_step(const VisibleLayer& drawn, VisibleStep& step)
+@@ -429,7 +430,16 @@ void LevelScene::time_visible_step(const VisibleLayer& drawn, VisibleStep& step)
      // Moby steps are timed on their own in the late round, and the glow and effect steps always.
      if (mobys && !state.depth_prepass
          && (state.opaque_colour_phase < 0 || pass == kMobyGlow || step.effects)) {
@@ -3941,7 +3971,7 @@ index 43aa753bd..3ebdf5a68 100644
      }
  }
  
-@@ -457,6 +468,17 @@ const renderer::Shader* LevelScene::select_step_shader(
+@@ -456,6 +466,17 @@ const renderer::Shader* LevelScene::select_step_shader(
      return selected;
  }
  
@@ -3959,7 +3989,7 @@ index 43aa753bd..3ebdf5a68 100644
  // The colour shader `step` draws with, from the frame's options; the baked probe fallback
  // replaces the general and solid shaders with its own.
  const renderer::Shader* LevelScene::choose_colour_shader(
-@@ -484,7 +506,10 @@ const renderer::Shader* LevelScene::choose_colour_shader(
+@@ -483,7 +504,10 @@ const renderer::Shader* LevelScene::choose_colour_shader(
      // The cheaper probe light is selected within the static blended variants.
      flags.fast_blended =
          !fast_off && !m_sweep_translucent_full
@@ -3971,8 +4001,8 @@ index 43aa753bd..3ebdf5a68 100644
      flags.static_translucent = !state.depth_prepass && !mobys && pass == 2
                                 && m_static_translucent.id() && !specialisation_off;
      flags.early_blended =
-@@ -692,6 +717,11 @@ void LevelScene::set_step_state(const VisibleLayer& drawn, VisibleStep& step) co
-         step.how.depth_write = step.moby_step.depth_write;
+@@ -684,6 +708,11 @@ void LevelScene::set_step_state(const VisibleLayer& drawn, VisibleStep& step) co
+         step.how.may_wait = !step.opaque_fragment;
      }
  
 +    // Only the blended passes' programs gather on their vertices (light_vertices).
@@ -3984,10 +4014,10 @@ index 43aa753bd..3ebdf5a68 100644
      program.set("gameplay_rim_lift", m_gameplay_rim_lift[0], m_gameplay_rim_lift[1]);
      program.set("glow_split", step.moby_step.glow_split);
 diff --git a/port/polaris/features/scene/level_layer_internal.h b/port/polaris/features/scene/level_layer_internal.h
-index 623660b36..c20956baf 100644
+index 483149a24..bd4a8f551 100644
 --- a/port/polaris/features/scene/level_layer_internal.h
 +++ b/port/polaris/features/scene/level_layer_internal.h
-@@ -344,6 +344,8 @@ struct LevelScene::VisibleStep {
+@@ -349,6 +349,8 @@ struct LevelScene::VisibleStep {
      renderer::gpu::DrawState how{};                     // How its draws are put into the target.
      bool premultiplied = false;                         // The blend is premultiplied (glass).
      std::optional<stats::Scope> layer_pass;             // The step's GPU timing.
@@ -4032,7 +4062,7 @@ index 5b4b771d1..0b1a8e78c 100644
  
      // Draws placement overlays using the snapshot player position when available.
 diff --git a/port/polaris/features/scene/level_renderer.h b/port/polaris/features/scene/level_renderer.h
-index a9889ea40..c226dd640 100644
+index 171c41d5d..b92609a74 100644
 --- a/port/polaris/features/scene/level_renderer.h
 +++ b/port/polaris/features/scene/level_renderer.h
 @@ -319,6 +319,14 @@ public:
@@ -4306,7 +4336,7 @@ index c0fa54255..cffbe19c9 100644
      if (additive_effect) {
          out_colour = vec4(min(rgb * clamp(alpha, 0.0, 255.0 / 128.0), vec3(1.0)), 0.0);
 diff --git a/port/polaris/shaders/viewer/mesh.vert b/port/polaris/shaders/viewer/mesh.vert
-index ce52a1e9b..f370810cc 100644
+index 49bb337ea..1a2d170db 100644
 --- a/port/polaris/shaders/viewer/mesh.vert
 +++ b/port/polaris/shaders/viewer/mesh.vert
 @@ -133,6 +133,18 @@ out vec3 v_emission_colour;
@@ -4374,7 +4404,7 @@ index ce52a1e9b..f370810cc 100644
      if (metal_pass != 0) {
          // A separate pane uses its actual depth and only the instance's fade.
 diff --git a/port/runtime/memory.cpp b/port/runtime/memory.cpp
-index 837b51f21..e86d5ee0f 100644
+index e87fc521d..094a9aef5 100644
 --- a/port/runtime/memory.cpp
 +++ b/port/runtime/memory.cpp
 @@ -38,6 +38,9 @@
